@@ -1,0 +1,12 @@
+/// Browser tests: starts the real server and Chromium, presses real keys and checks `labels.jsonl`.
+Package {
+    name: "zap.e2e"
+    src: "."
+    entry: "zap.e2e.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "zap.core" }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+    ]
+}

@@ -1,13 +1,137 @@
-body { font: 16px/1.6 system-ui, sans-serif; margin: 1rem; }
-#out { display: block; height: 1.6em; overflow: hidden; white-space: nowrap; font-variant-numeric: tabular-nums; }
-#text { user-select: none; touch-action: none; }
-.w.lab { background: #cfe8cf; }
-.w.sel { background: #bcd7ff; }
-.w.cur { outline: 2px solid #1a5fd0; }
-#stage { position: relative; width: 800px; touch-action: none; user-select: none; }
-#stage img { display: block; width: 100%; }
-.box { position: absolute; border: 2px solid #e02020; box-sizing: border-box; pointer-events: none; }
-video { width: 640px; height: 360px; }
-#clips { position: relative; width: 640px; height: 360px; }
-#clips video { position: absolute; inset: 0; }
-.front { z-index: 1; }
+/* The approved design (see CLAUDE.md). Fonts are IBM Plex, under the licence in fonts/LICENSE.txt. */
+@font-face { font-family: Plex; font-weight: 400; src: url(/assets/IBMPlexSans-Regular.woff2) format("woff2"); }
+@font-face { font-family: Plex; font-weight: 500; src: url(/assets/IBMPlexSans-Medium.woff2) format("woff2"); }
+@font-face { font-family: Plex; font-weight: 600; src: url(/assets/IBMPlexSans-SemiBold.woff2) format("woff2"); }
+@font-face { font-family: "Plex Arabic"; font-weight: 400; src: url(/assets/IBMPlexSansArabic-Regular.woff2) format("woff2"); unicode-range: U+600-6FF, U+750-77F, U+8A0-8FF, U+FB50-FDFF, U+FE70-FEFF; }
+@font-face { font-family: "Plex Arabic"; font-weight: 500 600; src: url(/assets/IBMPlexSansArabic-Medium.woff2) format("woff2"); unicode-range: U+600-6FF, U+750-77F, U+8A0-8FF, U+FB50-FDFF, U+FE70-FEFF; }
+@font-face { font-family: "Plex Mono"; font-weight: 500; src: url(/assets/IBMPlexMono-Medium.woff2) format("woff2"); }
+@font-face { font-family: "Plex Mono"; font-weight: 600; src: url(/assets/IBMPlexMono-SemiBold.woff2) format("woff2"); }
+
+:root {
+  color-scheme: light dark;
+  --ground: #EEF0F0; --surface: #FFFFFF; --ink: #16191A; --muted: #555C5F; --line: #D2D7D8; --cell: #C3C9CB;
+  --key: #FFC61A; --key-ink: #16191A; --key-edge: #C99400; --bad: #B3261E; --bad-ground: #FBE4E1;
+  --focus: #2F62C9; --scrim: rgb(22 25 26 / .45);
+  --sans: Plex, "Plex Arabic", system-ui, sans-serif;
+  --mono: "Plex Mono", ui-monospace, monospace;
+  --top: 86px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #131516; --surface: #1D2022; --ink: #ECEFEF; --muted: #A0A8AB; --line: #34393C; --cell: #454C50;
+    --bad: #FF9A8C; --bad-ground: #43201C; --focus: #8DB2FF; --scrim: rgb(0 0 0 / .62);
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 400 14px/1.5 var(--sans); }
+h1, h2, h3, p, dl, dd { margin: 0; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+/* Progress and status. The bar keeps its height whatever it says, so the item never moves. */
+.top { position: sticky; top: 0; z-index: 2; height: var(--top); padding: 16px 24px 0; background: var(--ground); }
+.strip { display: flex; align-items: flex-end; gap: 2px; height: 14px; }
+.cell { flex: 1; height: 4px; background: var(--cell); }
+.cell.done { height: 8px; background: var(--muted); }
+.cell.skipped { height: 8px; background: none; border: 1.5px solid var(--muted); }
+.cell.flagged { height: 10px; background: var(--key); border: 1px solid var(--ink); }
+.cell.unsaved { height: 12px; background: var(--bad); }
+.cell.now { height: 14px; background: var(--ink); }
+.bar { display: flex; align-items: center; gap: 20px; height: 44px; margin-top: 12px; font-weight: 500; white-space: nowrap; }
+.bar h1 { font: 600 14px/1.4 var(--sans); overflow: hidden; text-overflow: ellipsis; }
+.count, .path, code { font-family: var(--mono); font-weight: 500; }
+.status { margin-left: auto; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.status.hint { color: var(--ink); font-weight: 600; }
+.status.bad { padding: 4px 10px; border-radius: 6px; background: var(--bad-ground); color: var(--bad); font-weight: 600; }
+
+kbd {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 24px; height: 24px; padding: 0 6px;
+  border: 1px solid var(--line); border-bottom: 3px solid var(--cell); border-radius: 6px;
+  background: var(--surface); color: var(--ink); font: 600 12px/1 var(--mono);
+}
+kbd.big { min-width: 28px; height: 28px; padding: 0 8px; font-size: 14px; }
+kbd.on { background: var(--key); border-color: var(--key); border-bottom-color: var(--key-edge); color: var(--key-ink); }
+
+/* The item in the centre, the labels on the right. */
+.body { display: flex; min-height: calc(100vh - var(--top)); }
+main { flex: 1; min-width: 0; display: grid; grid-template-rows: 1fr auto 1fr; justify-items: center; gap: 20px; padding: 16px 24px 32px; }
+main > * { grid-area: 2 / 1; }
+article { width: 100%; max-width: 720px; font-size: 30px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; }
+article.medium { font-size: 23px; }
+article.long { font-size: 16px; }
+
+.rail {
+  position: sticky; top: var(--top); flex: 0 0 264px; height: calc(100vh - var(--top)); overflow-y: auto;
+  display: flex; flex-direction: column; gap: 8px; padding: 16px 16px 20px; border-left: 1px solid var(--line);
+}
+.rail h2 { padding: 0 12px; font: 600 13px/1.4 var(--sans); color: var(--muted); }
+.label {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 12px;
+  border: 2px solid transparent; border-radius: 10px; background: none; font-size: 16px; font-weight: 500; line-height: 1.3; text-align: left;
+}
+.label.on { border-color: var(--ink); background: var(--surface); font-weight: 600; }
+.label span { min-width: 0; overflow-wrap: anywhere; }
+button:disabled { color: var(--muted); cursor: default; }
+.action {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px; border: 0; border-radius: 8px;
+  background: none; font-weight: 500; line-height: 1.2;
+}
+@media (hover: hover) { .label:enabled:hover, .action:hover { background: var(--surface); } }
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: auto; padding-top: 16px; border-top: 1px solid var(--line); }
+
+/* Pictures. The coming ones are in the page already: hidden, or drawn behind the cover. */
+.stage { position: relative; isolation: isolate; width: 100%; pointer-events: none; height: calc(100vh - var(--top) - 48px); grid-area: 1 / 1 / 4 / 2; }
+/* Not `inset: 0`: a damaged picture would fill the stage, and its size is how we know it is there. */
+.stage img { position: absolute; top: 50%; left: 50%; translate: -50% -50%; max-width: 100%; max-height: 100%; border-radius: 4px; visibility: hidden; }
+.stage img.now { z-index: 2; visibility: visible; }
+.stage img.soon { visibility: visible; }
+.stage .cover { position: absolute; inset: 0; z-index: 1; background: var(--ground); }
+
+.notice {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; width: 100%; max-width: 920px; min-height: 400px;
+  padding: 24px; border: 2px solid var(--line); border-radius: 4px; background: var(--surface); text-align: center;
+}
+.stage .notice { z-index: 2; pointer-events: auto; position: absolute; inset: 0; margin: auto; height: 100%; max-height: 575px; }
+.notice.bad { border-color: var(--bad); }
+.notice h2 { font: 600 23px/1.35 var(--sans); }
+.notice.bad h2 { color: var(--bad); }
+.notice .path { overflow-wrap: anywhere; }
+.notice .why { max-width: 460px; font-size: 16px; color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.notice .action, .alarm .action { padding: 0 12px 0 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+
+/* Always there, so the item keeps its place when the message appears. */
+.alarm-room { grid-area: 3 / 1; align-self: end; z-index: 1; width: 100%; max-width: 820px; min-height: 78px; }
+.alarm { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 14px 16px 14px 20px; border-radius: 12px; background: var(--bad-ground); }
+.alarm > div { flex: 1 1 380px; }
+.alarm .title { font-size: 16px; font-weight: 600; }
+
+.end { width: 100%; max-width: 560px; }
+.end h2 { margin-bottom: 20px; font: 600 30px/1.25 var(--sans); }
+.end dl { margin-bottom: 20px; border-bottom: 1px solid var(--line); }
+.end dl div { display: flex; align-items: baseline; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line); font-size: 16px; }
+.end dt { order: 2; }
+.end dd { min-width: 56px; font: 600 23px/1.2 var(--mono); text-align: right; }
+.end p { font-size: 16px; color: var(--muted); }
+.end code { color: var(--ink); }
+
+/* The hotkey list. */
+.scrim { position: fixed; inset: 0; z-index: 3; display: flex; padding: 24px; overflow: auto; background: var(--scrim); }
+.keys { width: 100%; max-width: 860px; margin: auto; padding: 20px 28px 28px; border-radius: 14px; background: var(--surface); }
+.keys-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.keys h2 { font: 600 23px/1.3 var(--sans); }
+.keys h3 { margin-bottom: 6px; font: 600 14px/1.4 var(--sans); }
+.keys dl { margin-bottom: 22px; }
+.keys dl div { display: flex; align-items: center; gap: 12px; min-height: 34px; }
+.keys dt { flex: none; width: 72px; }
+.keys-columns { display: flex; flex-wrap: wrap; gap: 0 40px; }
+.keys-columns section { flex: 1 1 340px; }
+
+.speed { position: fixed; left: 24px; bottom: 8px; z-index: 4; font: 500 12px/1.5 var(--mono); color: var(--muted); }
+
+@media (max-width: 800px) {
+  .body { flex-direction: column; }
+  .rail { position: static; flex: none; height: auto; border-left: 0; border-top: 1px solid var(--line); }
+  .stage { height: 60vh; }
+}

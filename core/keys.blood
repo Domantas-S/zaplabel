@@ -1,0 +1,56 @@
+/// Every action and its hotkey, in one table. The key listener and the `?` overlay both read it, so
+/// an action cannot be missing from either.
+namespace zap.core
+
+/// Hotkeys for actions, in the browser's key names. A project can change them.
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Keys {
+    pub accept: str = "Enter"
+    pub next: str = "j"
+    pub previous: str = "k"
+    pub undo: str = "z"
+    pub skip: str = "x"
+    pub flag: str = "f"
+    pub retry: str = "r"
+    pub help: str = "?"
+    pub close: str = "Escape"
+}
+
+@derive(Copy, Eq, Show)
+pub enum Action { Accept, Next, Previous, Undo, Skip, Flag, Retry, Help, Close }
+
+@derive(Eq, Show)
+pub struct Hotkey {
+    pub action: Action
+    pub key: str
+    /// Shown in the overlay.
+    pub what: str
+}
+
+pub fn Keys.table(k: Keys) -> Vec<Hotkey> {
+    [
+        Hotkey { action: .Accept, key: k.accept.clone(), what: "Accept and go to the next item" },
+        Hotkey { action: .Next, key: k.next.clone(), what: "Next item" },
+        Hotkey { action: .Previous, key: k.previous.clone(), what: "Previous item" },
+        Hotkey { action: .Undo, key: k.undo.clone(), what: "Undo" },
+        Hotkey { action: .Skip, key: k.skip.clone(), what: "Skip" },
+        Hotkey { action: .Flag, key: k.flag.clone(), what: "Flag for review, or remove the flag" },
+        Hotkey { action: .Retry, key: k.retry.clone(), what: "Try again after an error" },
+        Hotkey { action: .Help, key: k.help.clone(), what: "Show or hide this list" },
+        Hotkey { action: .Close, key: k.close.clone(), what: "Close this list, or stop reviewing" },
+    ]
+}
+
+/// The name printed on a keycap.
+pub fn key_name(key: str) -> str {
+    match key {
+        "Escape" => "Esc",
+        " " => "Space",
+        "ArrowLeft" => "←",
+        "ArrowRight" => "→",
+        "ArrowUp" => "↑",
+        "ArrowDown" => "↓",
+        _ => if key.len() == 1u64 { std.text.ascii_upper_str(key) } else { key.clone() },
+    }
+}

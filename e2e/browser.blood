@@ -1,0 +1,250 @@
+/// Drives Chromium over its DevTools connection. Sends key presses and reads the page's HTML; it never
+/// runs any script in the page.
+namespace zap.e2e
+
+/// What went wrong in a test, in words.
+@derive(Eq, Show)
+pub struct Failed { pub what: str }
+
+/// A browser tab and the connection to it.
+pub linear struct Tab {
+    pub conn: http.WsConn
+    pub session: str
+    pub target: str
+    pub last_id: u64
+    /// Messages that were not replies, such as trace data.
+    pub events: Vec<str>
+}
+
+pub fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000u64 }
+
+priv fn deadline() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() + 15_000_000_000u64 }
+
+/// Waits for a file that another program writes, and returns its text.
+pub fn wait_file(path: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+    for _i in 0..300u64 {
+        let text = std.sys.Fs.read_text(path) ?? ""
+        if text.ends_with("\n") || text.contains("/devtools/") { return text }
+        std.time.sleep(std.time.millis(50))
+    }
+    fail Failed { what: "${path} did not appear" }
+}
+
+/// Sends one command and returns the reply's `result` as JSON.
+pub fn Tab.call(mut t: Tab, method: str, params: str) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    t.last_id += 1u64
+    let id = t.last_id
+    let to = if t.session.is_empty() { "" } else { ",\"sessionId\":\"${t.session}\"" }
+    let text = "{\"id\":${id},\"method\":\"${method}\",\"params\":${params}${to}}"
+    t.conn.send_text(text, deadline()) catch { _ => fail Failed { what: "could not send ${method}" } }
+    let until = deadline()
+    while true {
+        let ev = t.conn.next_event(until) catch { _ => fail Failed { what: "lost the browser during ${method}" } }
+        let .Some(e) = move ev else { fail Failed { what: "no reply to ${method}" } }
+        let .Message(.Text(msg)) = move e else { continue }
+        let c = std.json.Cursor.new(std.bytes.of_str(msg))
+        if (c.u64_or("id", 0u64) ?? 0u64) != id { t.events.push(move msg); continue }
+        let result: Option<str> = try { std.text.from_utf8_lossy(c.field("result")?.raw()?) }
+        let .Some(r) = move result else { fail Failed { what: "${method}: ${msg}" } }
+        return r
+    }
+    ""
+}
+
+/// The string at `key` in a JSON object, or nothing.
+pub fn text_at(json: str, key: str) -> str {
+    let c = std.json.Cursor.new(std.bytes.of_str(json))
+    c.str_or(key, "") ?? ""
+}
+
+/// Opens a tab on the browser that wrote `port_file`.
+pub fn Tab.open(port_file: str) -> Tab
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, http.HostLookup, tls.Tls } fails { Failed }
+{
+    let lines = wait_file(port_file)?.lines()
+    let config = http.WsDialConfig {
+        allow_insecure: true,
+        allow_private_ips: true,
+        client: http.WsClientConfig { max_frame_bytes: 134_217_728u64, max_message_bytes: 134_217_728u64 },
+    }
+    let conn = http.WsConn.connect("ws://127.0.0.1:${lines[0]}${lines[1]}", [], .None, config) catch { _ => fail Failed { what: "could not connect to the browser" } }
+    let t = Tab { conn: move conn, session: "", target: "", last_id: 0u64, events: [] }
+    errdefer Tab.drop(move t)
+    t.target = text_at(t.call("Target.createTarget", "{\"url\":\"about:blank\"}")?, "targetId")
+    let session = text_at(t.call("Target.attachToTarget", "{\"targetId\":\"${t.target}\",\"flatten\":true}")?, "sessionId")
+    t.session = move session
+    let _ = t.call("Page.enable", "{}")?
+    let _ = t.call("Emulation.setDeviceMetricsOverride", "{\"width\":1280,\"height\":800,\"deviceScaleFactor\":1,\"mobile\":false}")?
+    t
+}
+
+pub fn Tab.drop(move t: Tab) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
+    let Tab { conn, .. } = move t
+    http.WsConn.abort(move conn)
+}
+
+pub fn Tab.go(mut t: Tab, url: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    let _ = t.call("Page.navigate", "{\"url\":\"${url}\"}")?
+}
+
+pub fn Tab.html(mut t: Tab) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    let doc = t.call("DOM.getDocument", "{\"depth\":0}")?
+    let c = std.json.Cursor.new(std.bytes.of_str(doc))
+    let node: Option<u64> = try { c.field("root")?.field("nodeId")?.as_u64()? }
+    // The document can be replaced between the two calls while a page loads. Callers look again.
+    text_at(t.call("DOM.getOuterHTML", "{\"nodeId\":${node ?? 0u64}}") ?? "{}", "outerHTML")
+}
+
+/// Waits until the page's HTML has `text` in it.
+pub fn Tab.wait(mut t: Tab, text: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    if !wait_until(mut t, text, true)? { fail Failed { what: "\"${text}\" never appeared" } }
+}
+
+pub fn Tab.wait_gone(mut t: Tab, text: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    if !wait_until(mut t, text, false)? { fail Failed { what: "\"${text}\" stayed on the page" } }
+}
+
+priv fn wait_until(mut t: Tab, text: str, there: bool) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    let until = now_ms() + 15_000u64
+    while now_ms() < until {
+        if t.html()?.contains(text) == there { return true }
+        std.time.sleep(std.time.millis(25))
+    }
+    false
+}
+
+pub fn Tab.key(mut t: Tab, key: str, shift: bool = false)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    let m = if shift { 8u64 } else { 0u64 }
+    let _ = t.call("Input.dispatchKeyEvent", "{\"type\":\"rawKeyDown\",\"key\":\"${key}\",\"modifiers\":${m}}")?
+    let _ = t.call("Input.dispatchKeyEvent", "{\"type\":\"keyUp\",\"key\":\"${key}\",\"modifiers\":${m}}")?
+}
+
+pub fn Tab.click(mut t: Tab, x: u64, y: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    for kind in ["mousePressed", "mouseReleased"] {
+        let _ = t.call("Input.dispatchMouseEvent", "{\"type\":\"${kind}\",\"x\":${x},\"y\":${y},\"button\":\"left\",\"clickCount\":1}")?
+    }
+}
+
+/// Saves a picture of the page, in the light or dark theme.
+pub fn Tab.shot(mut t: Tab, path: str, theme: str = "light")
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, tls.Tls } fails { Failed }
+{
+    let _ = t.call("Emulation.setEmulatedMedia", "{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"${theme}\"}]}")?
+    let data = text_at(t.call("Page.captureScreenshot", "{\"format\":\"png\"}")?, "data")
+    let png = std.enc.base64_decode_vec(std.bytes.of_str(data), .Standard) catch { _ => fail Failed { what: "bad screenshot" } }
+    std.sys.Fs.write(path, png) catch { _ => fail Failed { what: "could not write ${path}" } }
+}
+
+/// How long one key press took, in ms.
+@derive(Copy, Eq, Show)
+pub struct Press {
+    /// Until our code was called.
+    pub wait: f64
+    /// In our code.
+    pub code: f64
+    /// Until the browser had drawn the result, pictures included. What is left is showing it on the
+    /// monitor, which takes up to one refresh.
+    pub drawn: f64
+}
+
+/// Records when keys are pressed and when the browser draws.
+pub fn Tab.trace_start(mut t: Tab)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    let session = std.mem.take(mut t.session)
+    let r = try t.call("Tracing.start", "{\"traceConfig\":{\"includedCategories\":[\"devtools.timeline\",\"disabled-by-default-devtools.timeline\"]},\"transferMode\":\"ReportEvents\"}")
+    t.session = move session
+    if move r is .Err(e) { fail e }
+}
+
+/// Stops recording and returns the timing of each key press.
+pub fn Tab.trace_stop(mut t: Tab) -> Vec<Press>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    let session = std.mem.take(mut t.session)
+    t.events.clear()
+    let r = try t.call("Tracing.end", "{}")
+    // The data arrives after the reply. Any command flushes what is waiting.
+    for _i in 0..200u64 {
+        let done = t.events.find_index { e => e.contains("Tracing.tracingComplete") }
+        if done is .Some(_) { break }
+        let _ = t.call("Target.getTargets", "{}")?
+        std.time.sleep(std.time.millis(25))
+    }
+    t.session = move session
+    if move r is .Err(e) { fail e }
+    let marks: Vec<Mark> = []
+    for e in t.events {
+        if !e.contains("Tracing.dataCollected") { continue }
+        let read: Option<()> = try { read_marks(std.json.Cursor.new(std.bytes.of_str(e)), mut marks)? }
+        if read is .None { fail Failed { what: "could not read the trace" } }
+    }
+    marks.sort_by { a, b => a.at.cmp(b.at) }
+    presses(marks)
+}
+
+@derive(Copy, Eq, Show)
+priv enum MarkKind { Key { wait: f64, code: f64 }, Commit, Draw }
+
+/// Something from the trace, in microseconds.
+@derive(Copy, Eq, Show)
+priv struct Mark { at: i64, end: i64, kind: MarkKind }
+
+priv fn read_marks(message: std.json.Cursor, mut out: Vec<Mark>) fails { std.json.Bad } {
+    let list = message.field("params")?.field("value")?
+    while list.next_elem()? is .Some(item) {
+        let at = item.i64_or("ts", 0i64)?
+        let end = at + item.i64_or("dur", 0i64)?
+        match item.str_or("name", "")? {
+            "Commit" => out.push(Mark { at, end, kind: .Commit }),
+            "RasterTask" => out.push(Mark { at, end, kind: .Draw }),
+            "EventTiming" => {
+                let .Some(args) = item.opt_field("args")? else { continue }
+                let .Some(data) = args.opt_field("data")? else { continue }
+                if data.str_or("type", "")? != "keydown" { continue }
+                let (from, to) = (data.f64_or("processingStart", 0.0)?, data.f64_or("processingEnd", 0.0)?)
+                out.push(Mark { at, end, kind: .Key { wait: from - data.f64_or("timeStamp", 0.0)?, code: to - from } })
+            },
+            _ => {},
+        }
+    }
+}
+
+/// The browser's own "duration" of a key press is no use here: a headless browser reports a frame as
+/// shown only when the next one is drawn. So this finds the first commit after each key, and the end
+/// of the drawing that belongs to it. Drawing waits for the decoding of the current picture, so that is
+/// included; decoding the hidden ones is not.
+priv fn presses(marks: [Mark]) -> Vec<Press> {
+    let out: Vec<Press> = []
+    for i in 0..marks.len() {
+        let .Key { wait, code } = marks[i].kind else { continue }
+        let done: i64 = 0i64
+        for k in i + 1u64..marks.len() {
+            let m = marks[k]
+            match m.kind {
+                // Two keys in one frame share its drawing.
+                .Key { .. } => if done > 0i64 { break },
+                .Commit => { if done > 0i64 { break }; done = m.end },
+                .Draw => if done > 0i64 { done = std.num.max(done, m.end) },
+            }
+        }
+        if done > 0i64 { out.push(Press { wait, code, drawn: (done - marks[i].at).to_f64() / 1000.0 }) }
+    }
+    out
+}

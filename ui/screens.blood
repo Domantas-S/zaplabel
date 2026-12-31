@@ -1,112 +1,327 @@
-/// Drawing for the risk test screens.
+/// Drawing. One layout for every task: progress on top, the item in the centre, labels on the right.
+/// The approved design is described in `CLAUDE.md`.
 namespace zap.ui
 
-priv const CHUNK: u64 = 50u64
+priv const STRIP_CELLS: u64 = 200u64
 
-@overflow(wrap)
-priv fn mix(h: u64, x: u64) -> u64 { (h ^ x) * 0x100000001b3u64 }
-
-/// Changes when any word of the chunk looks different, so the others are not drawn again.
-priv fn chunk_rev(s: State, from: u64, to: u64, sel: Range) -> u64 {
-    let h: u64 = 0xcbf29ce484222325u64
-    for i in from..to {
-        let bits: u64 = 0u64
-        if i >= sel.lo && i <= sel.hi { bits += 1u64 }
-        if i == s.cursor { bits += 2u64 }
-        for j in 0..s.spans.len() { if i >= s.spans[j].lo && i <= s.spans[j].hi { bits += 4u64 } }
-        h = mix(h, bits)
+priv fn cap(mut v: web.View<Msg>, key: str, on: bool = false, big: bool = false) {
+    v.kbd { v =>
+        if on { v.class("on") }
+        if big { v.class("big") }
+        v.text(zap.core.key_name(key))
     }
-    if h == 0u64 { 1u64 } else { h }
 }
 
-priv fn draw_word(s: State, i: u64, sel: Range, mut v: web.View<Msg>) {
-    v.el("span", class: "w") { v =>
-        if i >= sel.lo && i <= sel.hi { v.class("sel") }
-        if i == s.cursor { v.class("cur") }
-        for j in 0..s.spans.len() { if i >= s.spans[j].lo && i <= s.spans[j].hi { v.class("lab"); break } }
-        v.on(web.POINTER_DOWN, web.Listen { prevent: true }) { _ev => .Some(.WordDown(i)) }
-        v.on(web.POINTER_ENTER) { _ev => .Some(.WordEnter(i)) }
-        v.text(s.words[i].text)
+/// A button that a mouse click does not focus. Otherwise the next Enter would press it again.
+priv fn plain_button(mut v: web.View<Msg>, key: str, class: str, move msg: Msg, off: bool, body: (mut web.View<Msg>) -> ()) {
+    v.button_with(key, move msg, class: class, disabled: off) { v =>
+        v.attr("type", "button")
+        v.on(web.POINTER_DOWN, web.Listen { prevent: true }) { _e => .None }
+        body(mut v)
     }
-    v.text(" ")
 }
 
-priv fn draw_spans(s: State, mut v: web.View<Msg>) {
-    let sel = selection(s)
-    if !s.words.is_empty() {
-        let quote = ""
-        for i in sel.lo..=sel.hi {
-            if i > sel.lo { quote.push(" ") }
-            quote.push(s.words[i].text)
-        }
-        v.el("output", id: "out") { v => v.text("${s.words[sel.lo].start} ${s.words[sel.hi].end} ${quote}") }
-    }
-    v.div(id: "text") { v =>
-        v.on(web.POINTER_UP) { _ev => .Some(.WordUp) }
-        let from: u64 = 0u64
-        while from < s.words.len() {
-            let to = std.num.min(from + CHUNK, s.words.len())
-            v.memo(from + 1u64, chunk_rev(s, from, to, sel)) { v =>
-                v.p { v => for i in from..to { draw_word(s, i, sel, mut v) } }
-            }
-            from = to
+priv fn action_button(mut v: web.View<Msg>, s: State, a: zap.core.Action, text: str) {
+    for h in s.session.project.keys.table() {
+        if h.action != a { continue }
+        plain_button(mut v, "do-${text}", "action", .Do(a), false) { v =>
+            cap(mut v, h.key)
+            v.text(text)
         }
     }
 }
 
-priv fn draw_box(s: State, mut v: web.View<Msg>) {
-    let b = s.shape
-    let (x0, x1) = (std.num.min(b.x0, b.x1), std.num.max(b.x0, b.x1))
-    let (y0, y1) = (std.num.min(b.y0, b.y1), std.num.max(b.y0, b.y1))
-    let (w, h) = (s.image.0.to_f32(), s.image.1.to_f32())
-    v.el("output", id: "out") { v => v.text("${x0} ${y0} ${x1} ${y1}") }
-    v.div(id: "stage") { v =>
-        v.on(web.POINTER_DOWN, web.Listen { prevent: true }) { ev => .Some(.Down(ev)) }
-        v.on(web.POINTER_MOVE) { ev => .Some(.Move(ev)) }
-        v.on(web.POINTER_UP) { ev => .Some(.Up(ev)) }
-        v.el("img") { v => v.attr("src", "/media/photo.png"); v.attr("draggable", "false"); v.attr("alt", "") }
-        if x1 > x0 && y1 > y0 {
-            v.div(class: "box") { v =>
-                v.attr("style", "left:${x0 / w * 100.0}%;top:${y0 / h * 100.0}%;width:${(x1 - x0) / w * 100.0}%;height:${(y1 - y0) / h * 100.0}%")
+priv fn unsaved_in(s: State, cell: u64, span: u64) -> bool {
+    for u in s.queue { if u.at / span == cell { return true } }
+    false
+}
+
+priv fn draw_strip(s: State, mut v: web.View<Msg>) {
+    let (span, cells) = zap.core.strip_marks(s.session.marks, STRIP_CELLS)
+    let t = s.session.totals()
+    let label = "${t.done + t.skipped} of ${s.session.len()} items finished"
+    v.div(class: "strip", role: "img", label: label) { v =>
+        for i in 0..cells.len() {
+            let m = cells[i]
+            v.span(class: "cell") { v =>
+                if i == s.session.at / span {
+                    v.class("now")
+                } else if s.failed && unsaved_in(s, i, span) {
+                    v.class("unsaved")
+                } else if zap.core.is_flagged(m) {
+                    v.class("flagged")
+                } else if zap.core.is_skipped(m) {
+                    v.class("skipped")
+                } else if zap.core.is_done(m) {
+                    v.class("done")
+                }
             }
         }
     }
 }
 
-priv fn draw_clip(src: str, name: str, front: bool, playing: bool, mut v: web.View<Msg>) {
-    v.el("video", id: name) { v =>
-        if front { v.class("front") }
-        if !src.is_empty() { v.attr("src", src) }
-        v.attr("preload", "auto")
-        v.attr("muted", "")
-        if playing { v.attr("autoplay", "") }
+priv fn items(n: u64) -> str { if n == 1u64 { "1 item" } else { "${n} items" } }
+
+priv fn draw_status(s: State, mut v: web.View<Msg>) {
+    v.span(class: "status", role: "status") { v =>
+        if !s.ready {
+            v.text("Starting")
+        } else if s.failed {
+            v.class("bad")
+            v.text("${s.queue.len()} unsaved, trying again")
+        } else if s.recovering {
+            v.text("Saving labels from last time")
+        } else if s.hint {
+            v.class("hint")
+            v.text("Choose a label first, or skip")
+        } else if s.session.only != .All {
+            let what = match s.session.only { .Flagged => "flagged", .Skipped => "skipped", _ => "unfinished" }
+            v.text("Going through ${what} items. ")
+            cap(mut v, s.session.project.keys.close)
+            v.text(" stops")
+        } else {
+            v.text(if s.waiting { "Saving ${s.queue.len()}" } else { "All saved" })
+        }
     }
 }
 
-priv fn draw_media(s: State, mut v: web.View<Msg>) {
-    v.el("output", id: "out") { v => v.text("${std.text.fmt_f64_fixed(s.at, 3u64)} ${s.play}") }
-    if s.screen == "video" {
-        let playing = s.play != .Stopped
-        v.div(id: "clips") { v =>
-            draw_clip(s.srcs.0, "clip0", s.front == 0u8, playing, mut v)
-            draw_clip(s.srcs.1, "clip1", s.front == 1u8, playing, mut v)
+priv fn draw_header(s: State, mut v: web.View<Msg>) {
+    v.header(class: "top") { v =>
+        draw_strip(s, mut v)
+        v.div(class: "bar") { v =>
+            v.h1 { v => v.text(s.session.project.name) }
+            let n = s.session.len()
+            v.span(class: "count") { v => v.text("${std.num.min(s.session.at + 1u64, n)} / ${n}") }
+            draw_status(s, mut v)
+            plain_button(mut v, "help", "action", .Do(.Help), false) { v =>
+                cap(mut v, s.session.project.keys.help)
+                v.text("Keys")
+            }
         }
+    }
+}
+
+/// A box the size of a picture, with a message instead.
+priv fn draw_notice(mut v: web.View<Msg>, title: str, path: str, text: str, bad: bool, buttons: (mut web.View<Msg>) -> ()) {
+    v.div(class: "notice") { v =>
+        if bad { v.class("bad") }
+        v.h2 { v => v.text(title) }
+        if !path.is_empty() { v.p(class: "path") { v => v.text(path) } }
+        v.p(class: "why") { v => v.text(text) }
+        v.div(class: "buttons") { v => buttons(mut v) }
+    }
+}
+
+priv fn draw_pictures(s: State, mut v: web.View<Msg>) {
+    v.div(class: "stage") { v =>
+        // The coming pictures are already here, so the browser has them ready. The nearest are even drawn,
+        // behind the cover.
+        for p in s.pictures {
+            if !p.found { continue }
+            let id = "picture-${p.at}-${p.tries}"
+            v.el("img", key: id, id: id) { v =>
+                if p.at == s.session.at && !p.failed { v.class("now") } else if drawn_ahead(s, p) { v.class("soon") }
+                v.attr("src", if p.tries == 0u64 { "/image/${p.at}" } else { "/image/${p.at}?try=${p.tries}" })
+                v.attr("alt", "")
+                // The current picture appears together with its labels. The others must not hold up a frame.
+                v.attr("decoding", if p.at == s.session.at { "sync" } else { "async" })
+                v.attr("draggable", "false")
+            }
+        }
+        v.div(class: "cover") { _v => }
+        let .Some(l) = s.session.now() else { return }
+        if picture(s, s.session.at) is .Some(p) && p.failed {
+            let why = if p.found {
+                "The file is in the dataset folder, but the browser cannot show it. It may be damaged. Replace it and try again, or skip this item."
+            } else {
+                "The file could not be opened. Put it back in the dataset folder and try again, or skip this item and carry on."
+            }
+            let title = if p.found { "This picture cannot be shown" } else { "This picture is missing" }
+            draw_notice(mut v, title, l.item.image, why, true) { v =>
+                action_button(mut v, s, .Retry, "Try again")
+                action_button(mut v, s, .Skip, "Skip")
+                action_button(mut v, s, .Flag, "Flag")
+            }
+        } else if !visible(s) {
+            draw_notice(mut v, "Loading the picture", l.item.image, "The labels turn on when you can see it. You can move to another item in the meantime.", false) { _v => }
+        }
+    }
+}
+
+priv fn draw_text(at: u64, text: str, mut v: web.View<Msg>) {
+    let key = "text-${at}"
+    v.el("article", key: key, dir: .Auto) { v =>
+        // The biggest size suits a few sentences. Longer texts need less scrolling.
+        if text.len() > 900u64 { v.class("long") } else if text.len() > 280u64 { v.class("medium") }
+        v.text(text)
+    }
+}
+
+priv fn draw_end(s: State, mut v: web.View<Msg>) {
+    let t = s.session.totals()
+    v.div(class: "end") { v =>
+        v.h2 { v =>
+            v.text(if t.open == 0u64 { "All ${items(s.session.len())} are done" } else { "${items(t.open)} left to label" })
+        }
+        v.dl { v =>
+            v.div { v => v.dt { v => v.text("labelled") }; v.dd { v => v.text("${t.done}") } }
+            v.div { v => v.dt { v => v.text("skipped") }; v.dd { v => v.text("${t.skipped}") } }
+            v.div { v => v.dt { v => v.text("flagged for review") }; v.dd { v => v.text("${t.flagged}") } }
+        }
+        v.p { v =>
+            if s.queue.is_empty() {
+                v.text("Every label is saved in ")
+                v.code { v => v.text("labels.jsonl") }
+                v.text(" in the dataset folder. You can close this tab.")
+            } else {
+                v.text("The last labels are still being saved. Do not close this tab yet.")
+            }
+        }
+    }
+}
+
+priv fn draw_unsaved(s: State, mut v: web.View<Msg>) {
+    v.div(class: "alarm-room") { v =>
+        if !s.failed { return }
+        v.section(class: "alarm", role: "alert") { v =>
+            v.div { v =>
+                let one = s.queue.len() == 1u64
+                v.p(class: "title") { v => v.text(if one { "1 change is not saved yet" } else { "${s.queue.len()} changes are not saved yet" }) }
+                v.p { v => v.text("Zaplabel cannot reach its server and will keep trying. You can go on labelling, but do not close this tab.") }
+            }
+            action_button(mut v, s, .Retry, "Try now")
+        }
+    }
+}
+
+priv fn draw_label(s: State, mut v: web.View<Msg>, i: u64, off: bool) {
+    let l = s.session.project.labels[i]
+    let on = s.session.has_label(l.name)
+    plain_button(mut v, "label-${i}", "label", .Choose(i), off) { v =>
+        if on { v.class("on") }
+        v.aria(.Pressed(on))
+        cap(mut v, l.key, on, true)
+        v.span { v => v.text(l.name) }
+    }
+}
+
+priv fn draw_review(mut v: web.View<Msg>, key: str, text: str, only: zap.core.Only, n: u64) {
+    plain_button(mut v, "review-${key}", "label", .Review(only), n == 0u64) { v =>
+        cap(mut v, key, false, true)
+        v.span { v => v.text("${text} (${n})") }
+    }
+}
+
+priv fn draw_rail(s: State, mut v: web.View<Msg>) {
+    v.aside(class: "rail", label: "Labels") { v =>
+        if s.session.at_end() {
+            let t = s.session.totals()
+            v.h2 { v => v.text("What next") }
+            draw_review(mut v, "1", "Review flagged", .Flagged, t.flagged)
+            draw_review(mut v, "2", "Go to skipped", .Skipped, t.skipped)
+            draw_review(mut v, "3", "Go to unfinished", .Open, t.open)
+            v.div(class: "actions") { v =>
+                action_button(mut v, s, .Previous, "Back")
+                action_button(mut v, s, .Undo, "Undo")
+            }
+            return
+        }
+        let off = !visible(s)
+        let project = s.session.project
+        v.h2 { v => v.text(if project.multi { "${project.question}, choose all that apply" } else { project.question.clone() }) }
+        for i in 0..project.labels.len() { draw_label(s, mut v, i, off) }
+        v.div(class: "actions") { v =>
+            action_button(mut v, s, .Accept, "Next")
+            action_button(mut v, s, .Undo, "Undo")
+            action_button(mut v, s, .Skip, "Skip")
+            let flagged = zap.core.is_flagged(s.session.marks[s.session.at])
+            action_button(mut v, s, .Flag, if flagged { "Unflag" } else { "Flag" })
+        }
+    }
+}
+
+priv fn draw_help(s: State, mut v: web.View<Msg>) {
+    v.div(class: "scrim", key: "help-list") { v =>
+        v.div(class: "keys", role: "dialog", label: "Hotkeys") { v =>
+            v.attr("aria-modal", "true")
+            v.div(class: "keys-top") { v =>
+                v.h2 { v => v.text("Hotkeys") }
+                plain_button(mut v, "close", "action", .Do(.Close), false) { v =>
+                    cap(mut v, s.session.project.keys.close)
+                    v.text("Close")
+                }
+            }
+            v.div(class: "keys-columns") { v =>
+                v.section { v =>
+                    v.h3 { v => v.text("Every item") }
+                    v.dl { v =>
+                        for h in s.session.project.keys.table() {
+                            v.div { v =>
+                                v.dt { v => cap(mut v, h.key) }
+                                v.dd { v => v.text(h.what) }
+                            }
+                        }
+                    }
+                }
+                v.section { v =>
+                    v.h3 { v => v.text("Labels") }
+                    v.dl { v =>
+                        for l in s.session.project.labels {
+                            v.div { v =>
+                                v.dt { v => cap(mut v, l.key) }
+                                v.dd { v => v.text(l.name) }
+                            }
+                        }
+                    }
+                    v.h3 { v => v.text("At the end") }
+                    v.dl { v =>
+                        for r in [("1", "Review flagged items"), ("2", "Go to skipped items"), ("3", "Go to unfinished items")] {
+                            v.div { v =>
+                                v.dt { v => cap(mut v, r.0) }
+                                v.dd { v => v.text(r.1) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The slowest of the fastest `percent` of `speeds`.
+pub fn percentile(speeds: [f32], percent: u64) -> f32 {
+    if speeds.is_empty() { return 0.0 }
+    let sorted = speeds.to_vec()
+    sorted.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    sorted[(sorted.len() * percent + 99u64) / 100u64 - 1u64]
+}
+
+priv fn draw_speed(s: State, mut v: web.View<Msg>) {
+    v.el("output", class: "speed") { v =>
+        let p50 = std.text.fmt_f32_fixed(percentile(s.speeds, 50u64), 0u64)
+        let p95 = std.text.fmt_f32_fixed(percentile(s.speeds, 95u64), 0u64)
+        v.text("next item: p50 ${p50} ms, p95 ${p95} ms, ${s.speeds.len()} moves")
     }
 }
 
 pub fn draw(s: State, mut v: web.View<Msg>) {
-    v.main { v =>
-        match s.screen {
-            "box" => draw_box(s, mut v),
-            "spans" => draw_spans(s, mut v),
-            "video" | "audio" => draw_media(s, mut v),
-            "seek" => v.el("video", id: "clip0", class: "front") { v =>
-                v.attr("src", CLIP)
-                v.attr("controls", "")
-                v.attr("muted", "")
-            },
-            "save" => v.el("output", id: "out") { v => v.text("saved ${s.saved} unsaved ${s.queue.len()}") },
-            _ => v.el("output", id: "out") { v => v.text(s.keys) },
+    v.div(class: "app") { v =>
+        draw_header(s, mut v)
+        v.div(class: "body") { v =>
+            v.main { v =>
+                if s.session.at_end() {
+                    draw_end(s, mut v)
+                } else if s.session.now() is .Some(l) {
+                    if l.item.image.is_empty() { draw_text(s.session.at, l.item.text, mut v) }
+                } else {
+                    draw_notice(mut v, "Loading this item", "", "You can move to another item in the meantime.", false) { _v => }
+                }
+                if !s.pictures.is_empty() { draw_pictures(s, mut v) }
+                draw_unsaved(s, mut v)
+            }
+            draw_rail(s, mut v)
         }
+        if s.help { draw_help(s, mut v) }
+        if s.dev { draw_speed(s, mut v) }
     }
 }

@@ -14,19 +14,38 @@ pub struct Annotation {
     pub quote: Option<str> = .None
 }
 
-/// One line of `labels.jsonl`.
+/// `Open` covers items nobody has looked at and drafts that were not accepted yet.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Status { Open, Done, Skipped }
+
+/// Everything known about one item.
+@derive(Eq, Show, std.Json)
+pub struct ItemState {
+    pub status: Status = .Open
+    pub flagged: bool = false
+    pub annotations: Vec<Annotation> = []
+}
+
+/// One line of `labels.jsonl`. `type` says what the user did. The other fields hold the item's
+/// whole state afterwards, so the latest event is all a reader needs.
 @derive(Eq, Show, std.Json)
 pub struct Event {
     pub event_id: str
+    /// "draft", "save", "skip", "flag", "unflag" or "undo".
     pub r#type: str
     pub item_id: str
+    /// When the user did it, in UTC (RFC 3339).
     pub time: str = ""
+    pub status: Status = .Done
+    pub flagged: bool = false
     pub annotations: Vec<Annotation> = []
 }
 
 /// What a `labels.jsonl` file holds.
 pub struct Log {
-    pub events: Vec<Event> = []
+    /// The latest state of each item, by item ID.
+    pub states: Map<str, ItemState> = Map.new()
     pub ids: Set<str> = Set.new()
     /// Lines that could not be read, as 1-based line numbers. Reported, never deleted.
     pub bad_lines: Vec<u64> = []
@@ -34,12 +53,15 @@ pub struct Log {
     pub torn: bool = false
 }
 
-/// Adds `e` unless its ID is already there. Returns whether it was new.
+/// Applies `e` unless its ID was seen before. Returns whether it was new.
 pub fn Log.add(mut log: Log, move e: Event) -> bool {
-    if !log.ids.insert(e.event_id.clone()) { return false }
-    log.events.push(move e)
+    let Event { event_id, item_id, status, flagged, annotations, .. } = e
+    if !log.ids.insert(move event_id) { return false }
+    log.states.insert(move item_id, ItemState { status, flagged, annotations })
     true
 }
+
+pub fn Log.state(log: Log, item_id: str) -> ItemState { log.states.get_cloned(item_id) ?? ItemState {} }
 
 /// Rebuilds the log from the file's bytes. A line cut short by a crash is skipped and reported.
 pub fn Log.parse(bytes: [u8]) -> Log {

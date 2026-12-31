@@ -1,0 +1,268 @@
+/// The labelling session: where the user is, what each item's labels are, and undo. Every change
+/// returns the event to save. Pure, so all of it can be tested without a browser.
+namespace zap.core
+
+/// An item with its state, as the server sends it.
+@derive(Eq, Show, std.Json)
+pub struct Loaded {
+    pub item: Item
+    pub state: ItemState = ItemState {}
+}
+
+/// What the browser gets first: the project, a mark for every item and the items around the start.
+@derive(Eq, Show, std.Json)
+pub struct Start {
+    pub project: Project
+    /// Tells datasets apart in the browser's storage.
+    pub dataset: str = ""
+    /// One character per item, see `mark_of`.
+    pub marks: str = ""
+    pub first: u64 = 0u64
+    pub items: Vec<Loaded> = []
+}
+
+/// `.` open, `d` done, `s` skipped. A capital, or `!` for open, means flagged.
+pub fn mark_of(s: ItemState) -> u8 {
+    match (s.status, s.flagged) {
+        (.Open, false) => '.',
+        (.Open, true) => '!',
+        (.Done, false) => 'd',
+        (.Done, true) => 'D',
+        (.Skipped, false) => 's',
+        (.Skipped, true) => 'S',
+    }
+}
+
+pub fn is_open(mark: u8) -> bool { mark == '.' || mark == '!' }
+pub fn is_done(mark: u8) -> bool { mark == 'd' || mark == 'D' }
+pub fn is_skipped(mark: u8) -> bool { mark == 's' || mark == 'S' }
+pub fn is_flagged(mark: u8) -> bool { mark == '!' || mark == 'D' || mark == 'S' }
+
+/// Which items moving goes through.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Only { All, Flagged, Skipped, Open }
+
+priv fn Only.wants(o: Only, mark: u8) -> bool {
+    match o {
+        .All => true,
+        .Flagged => is_flagged(mark),
+        .Skipped => is_skipped(mark),
+        .Open => is_open(mark),
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Before { pub at: u64, pub state: ItemState }
+
+@derive(Eq, Show, std.Json)
+pub struct Session {
+    pub project: Project
+    pub marks: Vec<u8> = []
+    /// The items that have arrived. `.None` until then.
+    pub items: Vec<Option<Loaded>> = []
+    /// The current item. One past the last item is the end screen.
+    pub at: u64 = 0u64
+    pub only: Only = .All
+    pub history: Vec<Before> = []
+}
+
+@derive(Copy, Eq, Show)
+pub struct Totals {
+    pub done: u64 = 0u64
+    pub skipped: u64 = 0u64
+    pub flagged: u64 = 0u64
+    pub open: u64 = 0u64
+}
+
+/// Items asked for in one go.
+pub const PAGE: u64 = 50u64
+/// How many items ahead must be here before the next page is asked for.
+priv const AHEAD: u64 = 25u64
+
+/// Starts at the first item that still needs a label.
+pub fn Session.new(move start: Start) -> Session {
+    let Start { project, marks, first, items, .. } = start
+    let bytes = std.bytes.of_str(marks)
+    let n = bytes.len()
+    let s = Session { project: move project, marks: move bytes, items: Vec.filled<Option<Loaded>>(n, .None), at: n }
+    for i in 0..n { if is_open(s.marks[i]) { s.at = i; break } }
+    s.receive(first, move items)
+    s
+}
+
+pub fn Session.len(s: Session) -> u64 { s.marks.len() }
+
+pub fn Session.at_end(s: Session) -> bool { s.at >= s.marks.len() }
+
+/// The current item, when it has arrived.
+pub fn Session.now(s: Session) -> Option<view Loaded> {
+    if s.at_end() { return .None }
+    match s.items[s.at] { .Some(l) => .Some(l), .None => .None }
+}
+
+pub fn Session.totals(s: Session) -> Totals {
+    let t = Totals {}
+    for i in 0..s.marks.len() {
+        let m = s.marks[i]
+        if is_done(m) { t.done += 1u64 } else if is_skipped(m) { t.skipped += 1u64 } else { t.open += 1u64 }
+        if is_flagged(m) { t.flagged += 1u64 }
+    }
+    t
+}
+
+/// Stores items from the server. One that is already here stays, because it may have newer labels.
+pub fn Session.receive(mut s: Session, first: u64, move items: Vec<Loaded>) {
+    let i = first
+    for l in move items {
+        if i < s.items.len() && s.items[i].is_none() { s.items[i] = .Some(move l) }
+        i += 1u64
+    }
+}
+
+/// The first item of the next page to ask for, if any item near the current one is missing.
+pub fn Session.missing(s: Session) -> Option<u64> {
+    let from = s.at.saturating_sub(2u64)
+    let to = std.num.min(s.at + AHEAD, s.items.len())
+    for i in from..to { if s.items[i].is_none() { return .Some(i) } }
+    .None
+}
+
+pub fn Session.has_label(s: Session, name: str) -> bool {
+    let .Some(l) = s.now() else { return false }
+    for a in l.state.annotations { if a.label == name { return true } }
+    false
+}
+
+/// Replaces the current item's state and returns the event that records it.
+priv fn put(mut s: Session, what: str, move state: ItemState) -> Option<Event> {
+    if s.at_end() { return .None }
+    let at = s.at
+    s.marks[at] = mark_of(state)
+    if s.items[at] is .Some(l) {
+        let e = Event {
+            event_id: "",
+            r#type: what.clone(),
+            item_id: l.item.id.clone(),
+            status: state.status,
+            flagged: state.flagged,
+            annotations: state.annotations.clone(),
+        }
+        s.items[at] = .Some(Loaded { item: l.item.clone(), state: move state })
+        return .Some(move e)
+    }
+    .None
+}
+
+/// Like `put`, and remembers the old state for undo.
+priv fn change(mut s: Session, what: str, move state: ItemState) -> Option<Event> {
+    let .Some(l) = s.now() else { return .None }
+    let old = l.state.clone()
+    if old == state { return .None }
+    s.history.push(Before { at: s.at, state: move old })
+    put(mut s, what, move state)
+}
+
+/// Applies label number `i`, or removes it if the item has it.
+pub fn Session.choose(mut s: Session, i: u64) -> Option<Event> {
+    if i >= s.project.labels.len() { return .None }
+    let name = s.project.labels[i].name.clone()
+    let had = s.has_label(name)
+    let multi = s.project.multi
+    let .Some(l) = s.now() else { return .None }
+    let marks: Vec<Annotation> = []
+    if multi {
+        // Kept in the project's order, whatever order the keys were pressed in.
+        for k in 0..s.project.labels.len() {
+            let other = s.project.labels[k].name
+            let on = if k == i { !had } else { s.has_label(other) }
+            if on { marks.push(Annotation { kind: "choice", label: other.clone() }) }
+        }
+    } else if !had {
+        marks.push(Annotation { kind: "choice", label: move name })
+    }
+    let done = l.state.status == .Done && (multi || !marks.is_empty())
+    let state = ItemState {
+        status: if done { .Done } else { .Open },
+        flagged: l.state.flagged,
+        annotations: move marks,
+    }
+    change(mut s, if done { "save" } else { "draft" }, move state)
+}
+
+/// Whether the current item can be accepted as it is. With one label per item, it needs that label.
+pub fn Session.can_accept(s: Session) -> bool {
+    let .Some(l) = s.now() else { return false }
+    s.project.multi || !l.state.annotations.is_empty()
+}
+
+pub fn Session.accept(mut s: Session) -> Option<Event> {
+    if !s.can_accept() { return .None }
+    let .Some(l) = s.now() else { return .None }
+    let state = ItemState { status: .Done, flagged: l.state.flagged, annotations: l.state.annotations.clone() }
+    let e = change(mut s, "save", move state)
+    s.next()
+    e
+}
+
+pub fn Session.skip(mut s: Session) -> Option<Event> {
+    let .Some(l) = s.now() else { return .None }
+    let state = ItemState { status: .Skipped, flagged: l.state.flagged, annotations: [] }
+    let e = change(mut s, "skip", move state)
+    s.next()
+    e
+}
+
+pub fn Session.flag(mut s: Session) -> Option<Event> {
+    let .Some(l) = s.now() else { return .None }
+    let on = !l.state.flagged
+    let state = ItemState { status: l.state.status, flagged: on, annotations: l.state.annotations.clone() }
+    change(mut s, if on { "flag" } else { "unflag" }, move state)
+}
+
+/// Takes back the last change and goes to its item.
+pub fn Session.undo(mut s: Session) -> Option<Event> {
+    let b = s.history.pop() catch { NotFound { .. } => return .None }
+    s.at = b.at
+    put(mut s, "undo", move b.state)
+}
+
+pub fn Session.next(mut s: Session) {
+    let i = s.at + 1u64
+    while i < s.marks.len() && !s.only.wants(s.marks[i]) { i += 1u64 }
+    s.at = std.num.min(i, s.marks.len())
+}
+
+/// Stays where it is when there is nothing before it.
+pub fn Session.previous(mut s: Session) {
+    let i = s.at
+    while i > 0u64 {
+        i -= 1u64
+        if s.only.wants(s.marks[i]) { s.at = i; return }
+    }
+}
+
+/// Starts going through only the flagged, skipped or open items. Does nothing if there are none.
+pub fn Session.review(mut s: Session, only: Only) {
+    for i in 0..s.marks.len() {
+        if only.wants(s.marks[i]) { s.only = only; s.at = i; return }
+    }
+}
+
+/// What a strip of at most `cells` cells shows, for datasets with more items than fit. Each cell
+/// covers `span` items and shows its flag first, then whatever still needs work.
+pub fn strip_marks(marks: [u8], cells: u64) -> (u64, Vec<u8>) {
+    let span = std.num.max((marks.len() + cells - 1u64) / cells, 1u64)
+    let out: Vec<u8> = []
+    let i: u64 = 0u64
+    while i < marks.len() {
+        let best = marks[i]
+        for j in i + 1u64..std.num.min(i + span, marks.len()) { if rank(marks[j]) > rank(best) { best = marks[j] } }
+        out.push(best)
+        i += span
+    }
+    (span, out)
+}
+
+priv fn rank(mark: u8) -> u8 {
+    if is_flagged(mark) { 3u8 } else if is_open(mark) { 2u8 } else if is_skipped(mark) { 1u8 } else { 0u8 }
+}

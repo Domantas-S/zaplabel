@@ -1,0 +1,183 @@
+/// The project config (`zaplabel.json`) and the items to label.
+namespace zap.core
+
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Label {
+    pub name: str
+    /// Left out: the label's position, `1` to `9`.
+    pub key: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Project {
+    pub name: str
+    /// A JSONL or CSV file in the dataset folder. Left out: every image and `.txt` file in it.
+    pub items: str = ""
+    /// Heading above the labels.
+    pub question: str = "Labels"
+    /// Whether an item can have several labels.
+    pub multi: bool = false
+    pub labels: Vec<Label>
+    pub keys: Keys = Keys {}
+}
+
+/// Something wrong with the dataset, in words for the user.
+@derive(Eq, Show)
+pub struct Problem { pub text: str }
+
+/// Fills in the label keys and refuses a config where one key would do two things.
+pub fn Project.parse(json: [u8]) -> Project fails { Problem } {
+    let p = std.json.decode_bytes<Project>(json) catch {
+        std.json.Bad { at, field, .. } => {
+            let name = if field is .Some(f) { " in \"${f}\"" } else { "" }
+            fail Problem { text: "zaplabel.json is not valid${name}, at byte ${at}" }
+        },
+    }
+    if p.labels.is_empty() { fail Problem { text: "zaplabel.json has no labels" } }
+    let names: Set<str> = Set.new()
+    let used: Map<str, str> = Map.new()
+    for h in p.keys.table() {
+        if h.key.is_empty() { fail Problem { text: "\"${h.what}\" has no key" } }
+        if used.contains(lower(h.key)) { fail Problem { text: "the key ${h.key} is used twice" } }
+        used.insert(lower(h.key), h.what.clone())
+    }
+    for i in 0..p.labels.len() {
+        if p.labels[i].key.is_empty() {
+            if i >= 9u64 { fail Problem { text: "label \"${p.labels[i].name}\" needs a \"key\", because 1 to 9 are taken" } }
+            p.labels[i].key = "${i + 1u64}"
+        }
+        let l = p.labels[i]
+        if l.name.trim().is_empty() { fail Problem { text: "a label has no name" } }
+        if !names.insert(l.name.clone()) { fail Problem { text: "the label \"${l.name}\" is there twice" } }
+        if used.contains(lower(l.key)) { fail Problem { text: "the key ${l.key} is used twice" } }
+        used.insert(lower(l.key), l.name.clone())
+    }
+    p
+}
+
+/// The browser does not tell `a` from `A` in hotkeys.
+priv fn lower(key: str) -> str { if key.len() == 1u64 { std.text.ascii_lower_str(key) } else { key.clone() } }
+
+/// One thing to label: a text, or an image file in the dataset folder.
+@derive(Eq, Show, std.Json)
+pub struct Item {
+    pub id: str
+    @std.Json(omit_empty)
+    pub text: str = ""
+    /// Path inside the dataset folder.
+    @std.Json(omit_empty)
+    pub image: str = ""
+}
+
+/// Refuses missing and repeated IDs, because labels are stored by ID.
+pub fn check_items(items: [Item]) fails { Problem } {
+    if items.is_empty() { fail Problem { text: "there is nothing to label" } }
+    let seen: Set<str> = Set.new()
+    for i in 0..items.len() {
+        let it = items[i]
+        if it.id.is_empty() { fail Problem { text: "item ${i + 1u64} has no id" } }
+        if !seen.insert(it.id.clone()) { fail Problem { text: "the id \"${it.id}\" is there twice" } }
+        if it.text.is_empty() && it.image.is_empty() { fail Problem { text: "item \"${it.id}\" has no text or image" } }
+    }
+}
+
+priv fn text_field(c: std.json.Cursor, key: str) -> str fails { std.json.Bad } {
+    let .Some(v) = c.get_field(key)? else { return "" }
+    match v.kind()? {
+        .Str => v.as_str()?,
+        .Null => "",
+        // An ID such as 42 is common. Any other value keeps its JSON text.
+        _ => std.text.from_utf8_lossy(v.raw()?),
+    }
+}
+
+priv fn json_item(line: [u8]) -> Item fails { std.json.Bad } {
+    let c = std.json.Cursor.new(line)
+    Item { id: text_field(c, "id")?, text: text_field(c, "text")?, image: text_field(c, "image")? }
+}
+
+/// One JSON object per line. Fields other than `id`, `text` and `image` are ignored.
+pub fn parse_jsonl(bytes: [u8]) -> Vec<Item> fails { Problem } {
+    let items: Vec<Item> = []
+    let at: u64 = 0u64
+    let line_no: u64 = 0u64
+    while at < bytes.len() {
+        let end = at
+        while end < bytes.len() && bytes[end] != '\n' { end += 1u64 }
+        line_no += 1u64
+        let stop = if end > at && bytes[end - 1u64] == '\r' { end - 1u64 } else { end }
+        if stop > at {
+            let item = json_item(bytes[at..stop]) catch {
+                std.json.Bad { .. } => fail Problem { text: "line ${line_no} of the items is not a JSON object" },
+            }
+            items.push(move item)
+        }
+        at = end + 1u64
+    }
+    items
+}
+
+/// Rows of a CSV file. Quoted fields may hold commas, line breaks and doubled quotes.
+priv fn csv_rows(text: str) -> Vec<Vec<str>> {
+    let rows: Vec<Vec<str>> = []
+    let row: Vec<str> = []
+    let field = std.bytes.Bytes.new()
+    let b = std.bytes.of_str(text)
+    let quoted = false
+    let i: u64 = 0u64
+    while i < b.len() {
+        let c = b[i]
+        if quoted {
+            if c != '"' {
+                field.push_bytes(b[i..i + 1u64])
+            } else if i + 1u64 < b.len() && b[i + 1u64] == '"' {
+                field.push_str("\"")
+                i += 1u64
+            } else {
+                quoted = false
+            }
+        } else if c == '"' {
+            quoted = true
+        } else if c == ',' || c == '\n' {
+            row.push(std.text.from_utf8_lossy(field.view_of()))
+            field.clear()
+            if c == '\n' { rows.push(std.mem.take(mut row)) }
+        } else if c != '\r' {
+            field.push_bytes(b[i..i + 1u64])
+        }
+        i += 1u64
+    }
+    if field.len() > 0u64 || !row.is_empty() {
+        row.push(std.text.from_utf8_lossy(field.view_of()))
+        rows.push(move row)
+    }
+    rows
+}
+
+priv fn column(names: [str], name: str) -> Option<u64> { names.find_index { c => c.trim() == name } }
+
+priv fn cell(row: [str], at: Option<u64>) -> str { if at is .Some(i) && i < row.len() { row[i].clone() } else { "" } }
+
+/// The first row names the columns: `id`, and `text` or `image`.
+pub fn parse_csv(text: str) -> Vec<Item> fails { Problem } {
+    let start: u64 = if text.starts_with("\u{feff}") { 3u64 } else { 0u64 }
+    let rows = csv_rows(text[start..text.len()])
+    if rows.is_empty() { return [] }
+    let (id, body, image) = (column(rows[0], "id"), column(rows[0], "text"), column(rows[0], "image"))
+    if id is .None { fail Problem { text: "the CSV file has no \"id\" column" } }
+    let items: Vec<Item> = []
+    for r in 1..rows.len() {
+        if rows[r].len() == 1u64 && rows[r][0].is_empty() { continue }
+        items.push(Item { id: cell(rows[r], id), text: cell(rows[r], body), image: cell(rows[r], image) })
+    }
+    items
+}
+
+/// Whether a file in the dataset folder is an image we can show. SVG is left out: it can hold scripts.
+pub fn is_image(path: str) -> bool {
+    let p = std.text.ascii_lower_str(path)
+    for ext in [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp"] { if p.ends_with(ext) { return true } }
+    false
+}

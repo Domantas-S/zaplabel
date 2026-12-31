@@ -1,0 +1,22 @@
+{
+  "name": "support-messages",
+  "items": "items.jsonl",
+  "question": "Topic",
+  "labels": [
+    {
+      "name": "Billing"
+    },
+    {
+      "name": "Delivery"
+    },
+    {
+      "name": "Returns"
+    },
+    {
+      "name": "Account"
+    },
+    {
+      "name": "Something else"
+    }
+  ]
+}

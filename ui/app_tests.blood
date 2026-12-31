@@ -1,23 +1,175 @@
 namespace zap.ui
 
-test "dragging backwards selects the same words" {
-    let s = init(Props { screen: "spans", text: "a b c d" })
-    let c = web.Cmds.new<Msg>()
-    on(mut s, .WordDown(3u64), mut c)
-    on(mut s, .WordEnter(1u64), mut c)
-    on(mut s, .WordUp, mut c)
-    on(mut s, .WordEnter(0u64), mut c)
-    assert selection(s) == Range { lo: 1u64, hi: 3u64 }
+priv fn start(n: u64, image: bool) -> Props {
+    let items: Vec<zap.core.Loaded> = []
+    let marks = ""
+    for i in 0..n {
+        let item = if image {
+            zap.core.Item { id: "i${i}", image: "p${i}.png" }
+        } else {
+            zap.core.Item { id: "i${i}", text: "text ${i}" }
+        }
+        if i < 50u64 { items.push(zap.core.Loaded { item }) }
+        marks.push(".")
+    }
+    let labels: Vec<zap.core.Label> = [zap.core.Label { name: "A", key: "1" }, zap.core.Label { name: "B", key: "2" }]
+    let project = zap.core.Project { name: "t", labels }
+    Props { start: std.json.encode(zap.core.Start { project, dataset: "d", marks, items }) }
 }
 
-test "a failed save stays in the queue" {
-    let s = init(Props { screen: "save" })
+/// Answers the time request, as the browser would.
+priv fn stamp(mut s: State, mut c: web.Cmds<Msg>) { on(mut s, .Stamp(web.ClockEvent { epoch_ms: 1_798_761_600_000i64 }), mut c) }
+
+priv fn answer(mut s: State, ok: bool, mut c: web.Cmds<Msg>) {
+    let .Some(id) = s.sending else { assert false; return }
+    on(mut s, .Reply(id, if ok { .Ok(web.Response {}) } else { .Err(.Offline) }), mut c)
+}
+
+test "the next item shows before anything is saved" {
+    let s = init(start(3u64, false))
     let c = web.Cmds.new<Msg>()
-    on(mut s, .Save, mut c)
-    on(mut s, .Save, mut c)
-    on(mut s, .Reply(.Err(.Offline)), mut c)
-    assert s.queue.len() == 2u64 && s.failed
-    on(mut s, .Retry, mut c)
-    on(mut s, .Reply(.Ok(web.Response { body: std.bytes.of_str("7") })), mut c)
-    assert s.queue.len() == 1u64 && s.saved == 7u64
+    on(mut s, .Choose(0u64), mut c)
+    on(mut s, .Do(.Accept), mut c)
+    assert s.session.at == 1u64
+    assert s.queue.len() == 2u64 && s.sending is .None
+    stamp(mut s, mut c)
+    assert s.sending is .Some(_)
+    assert s.queue[0].event.time == "2027-01-01T00:00:00Z"
+    answer(mut s, true, mut c)
+    answer(mut s, true, mut c)
+    assert s.queue.is_empty() && s.sending is .None
+}
+
+test "failed saves stay in order, are stored, and are tried again" {
+    let s = init(start(3u64, false))
+    let c = web.Cmds.new<Msg>()
+    on(mut s, .Choose(0u64), mut c)
+    on(mut s, .Do(.Accept), mut c)
+    stamp(mut s, mut c)
+    answer(mut s, false, mut c)
+    assert s.failed && s.stored && s.waiting && s.queue.len() == 2u64
+    on(mut s, .Choose(1u64), mut c)
+    stamp(mut s, mut c)
+    let ids = [u.event.event_id.clone() for u in s.queue]
+    assert ids == ["0-1", "0-2", "0-3"]
+    answer(mut s, true, mut c)
+    assert !s.failed && s.stored && s.waiting
+    answer(mut s, true, mut c)
+    answer(mut s, true, mut c)
+    assert s.queue.is_empty() && !s.stored && !s.waiting
+}
+
+test "labels left over from last time are sent before new work" {
+    let s = init(start(2u64, false))
+    let c = web.Cmds.new<Msg>()
+    let event = zap.core.Event { event_id: "old-1", r#type: "save", item_id: "i0", time: "2026-12-31T00:00:00Z" }
+    let left: Vec<Unsent> = [Unsent { at: 0u64, event }]
+    on(mut s, .Recover(.Some(std.json.encode(left))), mut c)
+    assert s.recovering
+    on(mut s, .Choose(0u64), mut c)
+    assert s.queue.len() == 1u64
+    stamp(mut s, mut c)
+    answer(mut s, true, mut c)
+    assert s.queue.is_empty()
+}
+
+test "a picture can be labelled only once it is visible" {
+    let s = init(start(20u64, true))
+    let c = web.Cmds.new<Msg>()
+    settle(mut s, mut c)
+    assert s.pictures.len() == 7u64
+    on(mut s, .Choose(0u64), mut c)
+    assert s.queue.is_empty()
+    on(mut s, .Reply(s.pictures[0].check, .Ok(web.Response {})), mut c)
+    on(mut s, .Sized(0u64, web.ResizeEvent {}), mut c)
+    assert !visible(s)
+    on(mut s, .Sized(0u64, web.ResizeEvent { width: 10.0, height: 10.0 }), mut c)
+    on(mut s, .Choose(0u64), mut c)
+    assert s.queue.len() == 1u64
+    on(mut s, .Do(.Accept), mut c)
+    assert s.session.at == 1u64 && s.pictures.len() == 8u64
+    on(mut s, .Do(.Next), mut c)
+    // Item 0 is too far back to keep.
+    assert picture(s, 0u64) is .None && picture(s, 8u64) is .Some(_)
+}
+
+test "the next picture is drawn ahead, but not in the frame that shows a new one" {
+    let s = init(start(9u64, true))
+    let c = web.Cmds.new<Msg>()
+    settle(mut s, mut c)
+    let ahead = [p.at for p in s.pictures if drawn_ahead(s, p)]
+    assert ahead.is_empty()
+    on(mut s, .Warm(0u64), mut c)
+    ahead = [p.at for p in s.pictures if drawn_ahead(s, p)]
+    assert ahead == [1u64]
+    on(mut s, .Do(.Next), mut c)
+    // Too late: this was about the item before.
+    on(mut s, .Warm(0u64), mut c)
+    ahead = [p.at for p in s.pictures if drawn_ahead(s, p)]
+    assert ahead.is_empty()
+    on(mut s, .Warm(1u64), mut c)
+    ahead = [p.at for p in s.pictures if drawn_ahead(s, p)]
+    assert ahead == [2u64]
+}
+
+test "a missing picture can be tried again, skipped or flagged" {
+    let s = init(start(2u64, true))
+    let c = web.Cmds.new<Msg>()
+    settle(mut s, mut c)
+    on(mut s, .Reply(s.pictures[0].check, .Err(.Status(404u16, ""))), mut c)
+    assert s.pictures[0].failed
+    on(mut s, .Do(.Retry), mut c)
+    assert !s.pictures[0].failed && s.pictures[0].tries == 1u64
+    on(mut s, .Do(.Flag), mut c)
+    on(mut s, .Do(.Skip), mut c)
+    assert s.session.marks == std.bytes.of_str("S.")
+}
+
+test "the next page is asked for before it is needed" {
+    let s = init(start(120u64, false))
+    let c = web.Cmds.new<Msg>()
+    settle(mut s, mut c)
+    assert s.paging is .None
+    for _i in 0..26u64 { on(mut s, .Do(.Next), mut c) }
+    let .Some(id) = s.paging else { assert false; return }
+    assert s.page_first == 50u64
+    let more = [zap.core.Loaded { item: zap.core.Item { id: "i${i}", text: "x" } } for i in 50..100u64]
+    on(mut s, .Reply(id, .Ok(web.Response { body: std.bytes.of_str(std.json.encode(more)) })), mut c)
+    assert s.paging is .None && s.session.missing() is .None
+}
+
+test "keys do nothing behind the hotkey list" {
+    let s = init(start(2u64, false))
+    let c = web.Cmds.new<Msg>()
+    on(mut s, .Do(.Help), mut c)
+    on(mut s, .Choose(0u64), mut c)
+    on(mut s, .Do(.Skip), mut c)
+    assert s.queue.is_empty() && s.session.at == 0u64
+    on(mut s, .Do(.Close), mut c)
+    assert !s.help
+}
+
+test "the overlay lists every hotkey and label" {
+    let t = web.TestApp.new(app(), start(2u64, false))?
+    assert !t.render_html().contains("Every item")
+    t.shortcut("?", shift: true)
+    let html = t.render_html()
+    for h in t.state().session.project.keys.table() {
+        assert html.contains(">${zap.core.key_name(h.key)}<") && html.contains(h.what)
+    }
+    assert html.contains(">A<") && html.contains(">B<")
+}
+
+test "the state survives a hot reload" {
+    let s = init(start(3u64, true))
+    let c = web.Cmds.new<Msg>()
+    settle(mut s, mut c)
+    on(mut s, .Do(.Flag), mut c)
+    assert web.decode<State>(web.encode(s))? == s
+}
+
+test "percentiles" {
+    assert percentile([], 95u64) == 0.0
+    assert percentile([5.0, 1.0, 3.0], 50u64) == 3.0
+    assert percentile([5.0, 1.0, 3.0], 95u64) == 5.0
 }

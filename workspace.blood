@@ -1,10 +1,9 @@
 // Zaplabel workspace. Move the toolchain and every blood-web commit together (see PLAN.md).
 Workspace {
     toolchain: "0.0.29"
-    members: ["core", "ui", "wasm", "server", "dev"]
+    members: ["core", "ui", "wasm", "server", "dev", "e2e"]
     grants: [
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
-        Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
         Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
         Grant { via: ["web.dev", "watch"], source: .Blood, caps: [.Clock, .Env, .Fs], allow_ffi: true }
         Grant { via: ["web.dev", "watch", "walk"], source: .Blood, caps: [.Env, .Fs], allow_ffi: true }

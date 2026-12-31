@@ -42,7 +42,8 @@ Read `PLAN.md` before starting work. It holds the decisions, data format and cur
 ## Working style
 
 - Work on one step of `PLAN.md` at a time, then stop and report what works and what does not.
-- Test UI changes in a real browser, using the keyboard.
+- Test UI changes in a real browser, using the keyboard. The browser tests are in `e2e/`, written in Blood. `PLAN.md` says how to run them.
+- Measure speed only on key presses that bring up the next item, one test at a time.
 - Commit after each working change.
 
 ## Design
@@ -69,7 +70,7 @@ Approved in step 2: [Zaplabel labelling screens](https://claude.ai/artifact/6Hgm
 - Keep yellow for the uses above, never as a label colour. Boxes on pictures use the light line colours in both themes, with a white outer edge.
 - Never rely on colour alone: every span, box and segment also shows or is listed with its label name.
 - **Type:** IBM Plex Sans, plus IBM Plex Sans Arabic. IBM Plex Mono for keys, times, counts, coordinates and file names. Serve the fonts from `public/`, never from Google, so the tool works offline.
-- **Sizes:** 30/1.5 text to classify, 23/2.15 text with spans, 20 transcript, 16 labels, 14 everything else, 13 rail headings, 12 small keycaps. Weights 400, 500, 600.
+- **Sizes:** 30/1.5 text to classify (23 for longer texts, 16 for very long ones), 23/2.15 text with spans, 20 transcript, 16 labels, 14 everything else, 13 rail headings, 12 small keycaps. Weights 400, 500, 600.
 - **Spacing:** steps of 4 px. 24 px page edge, 16 px rail edge, 8 px between rail rows. Label rows 48 px high, other targets at least 44 px.
 - **Corners:** 10 px buttons and label rows, 6 px keycaps and segments, 4 px pictures, 14 px dialogs.
 - **Progress strip:** one cell per item. Current is tall ink, done is muted, to do is a low cell, flagged is yellow with an ink edge, skipped is hollow, unsaved is red.

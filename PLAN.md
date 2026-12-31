@@ -9,7 +9,7 @@ Update this file whenever a decision changes, so new sessions start with the rig
 - [x] 0. Repo and Blood setup
 - [x] 1. Risk test
 - [x] 2. Design
-- [ ] 3. Classification (text and image)
+- [x] 3. Classification (text and image)
 - [ ] 4. Text spans
 - [ ] 5. Image regions
 - [ ] 6. Audio and video segments
@@ -44,8 +44,9 @@ ui/                    labelling screen, using blood-web
 wasm/                  browser entry point
 server/                HTTP, files, labels.jsonl, import, export
 dev/                   dev server with hot reload
-public/                CSS
-fixtures/              small sample datasets, one per data type
+e2e/                   browser tests, driving Chromium from Blood
+public/                CSS and fonts
+fixtures/              sample datasets, and a script that makes pictures
 CLAUDE.md
 PLAN.md
 ```
@@ -62,6 +63,17 @@ blood build zap.server.main -o target/zaplabel && ./target/zaplabel          # h
 curl -fsSL https://raw.githubusercontent.com/anomalyco/blood-web/cbeb26ddccb50a23d7de113132fde259622b6a6a/js/blood-dev.js --create-dirs -o target/js/blood-dev.js
 blood build zap.dev.main -o target/zaplabel-dev --dev && ./target/zaplabel-dev
 ```
+
+Browser tests, each with its own server and dataset copy:
+
+```sh
+fixtures/make-pictures.sh target/pictures                # once; for pictures and missing
+fixtures/make-pictures.sh target/photos 4000:3000        # once; for photos
+blood build zap.e2e.main -o target/zaplabel-e2e
+target/zaplabel-e2e --test keys --chrome PATH_TO_CHROMIUM
+```
+
+Tests: `keys`, `offline`, `closed`, `missing`, `text`, `pictures`, `photos`. The last three measure speed, so run them one at a time with nothing else running. Build the app first. Screenshots go to `target/e2e/`.
 
 Needs `wasm-ld` on the PATH (Ubuntu: `lld-18`, linked as `wasm-ld`). In a Codespace, Blood may refuse `/tmp/blood-locks-<uid>` because of an inherited ACL. Fix: `sudo apt-get install acl && setfacl -b -k /tmp/blood-locks-$(id -u)`.
 
@@ -81,17 +93,27 @@ A project config lists the primitives in use, their labels, and the hotkey for e
 
 ## Data
 
-**Input:** a folder of files, or a JSONL/CSV file with one row per item. Every item needs a stable ID that does not depend on its position.
-
-**Labels:** each save appends one event to `labels.jsonl`:
+**Input:** a folder with a `zaplabel.json`:
 
 ```json
-{"event_id":"c1f0...","type":"save","item_id":"doc-42","time":"2026-12-31T10:00:00Z","annotations":[{"kind":"span","label":"PERSON","start":0,"end":12,"quote":"Ada Lovelace"}]}
+{"name":"support-messages","items":"items.jsonl","question":"Topic","multi":false,"labels":[{"name":"Billing"},{"name":"Delivery","key":"d"}],"keys":{"skip":"s"}}
 ```
+
+- `items` is a JSONL or CSV file with one row per item: `id`, and `text` or `image` (a path inside the folder). Without `items`, every image and `.txt` file in the folder is an item, and its path is its ID.
+- Every item needs a stable ID that does not depend on its position.
+- Label keys are `1` to `9` unless given. `keys` changes the hotkeys for actions. Two uses of one key are refused.
+
+**Labels:** each action appends one event to `labels.jsonl`:
+
+```json
+{"event_id":"c1f0...","type":"save","item_id":"doc-42","time":"2026-12-31T10:00:00Z","status":"done","flagged":false,"annotations":[{"kind":"choice","label":"Billing"}]}
+```
+
+`type` says what the user did: `draft`, `save`, `skip`, `flag`, `unflag` or `undo`. `status` is `open`, `done` or `skipped`. A draft is a label that was chosen but not accepted yet.
 
 Rules:
 
-- The latest event for an item wins. Undo, skip and flag are events too. Never edit or delete old lines.
+- The latest event for an item wins, because each one holds the item's whole state. Undo, skip and flag are events too. Never edit or delete old lines.
 - The browser creates `event_id`. The server ignores an ID it has already stored, so a retry is safe.
 - On startup, rebuild state from the file. If the last line is incomplete after a crash, report it and carry on without it.
 - Text offsets are Unicode code points, start inclusive and end exclusive, stored with the quoted text. Blood strings are UTF-8 bytes, so convert in one place in `core/` and test with emoji and accented text.
@@ -127,7 +149,7 @@ Rules:
 | `Esc` | Stop typing, or close the overlay |
 | `?` | Show all hotkeys |
 
-For audio and video, a label key starts a segment and the same key ends it. On the finished screen, `1` reviews flagged items and `2` goes to skipped ones.
+For audio and video, a label key starts a segment and the same key ends it. On the finished screen, `1` reviews flagged items, `2` goes to skipped ones and `3` to unfinished ones. `Esc` stops that.
 
 Single-key hotkeys are off while a text field has focus. Users can remap keys in the project config.
 
@@ -230,6 +252,27 @@ Not drawn: the character mode for text spans (step 4), and polygons and keypoint
 Text and image items, single and multi-label. Includes preloading, background saves, undo, skip, flag, resume where you left off, and the hotkey overlay.
 
 **Done when:** 100 fixture items can be labelled without touching the mouse, and the speed target is met.
+
+**Result:** done, except for very large photos. 100 texts and 100 pictures were labelled by keyboard, and every label was correct. Time from key press to the next item being drawn, for 100 moves in headless Chromium on a 2-core Codespace:
+
+| Items | p50 | p95 | Longest |
+|---|---|---|---|
+| Text | 5 ms | 9 ms | 22 ms |
+| Pictures, 1600×1200 | 9 ms | 15 ms | 31 ms |
+| Photos, 4000×3000, 0.7 s each | 9 ms | **139 ms** | 196 ms |
+
+This leaves out the monitor's own delay of up to one refresh. The app's overlay (`--dev`) counts whole frames, and says 17, 17 and 100 ms at p95.
+
+- **Known limit:** 12 of 100 moves between 12-megapixel photos missed the target. Unpacking one takes the browser 120 to 150 ms here. We draw one picture ahead, out of sight, and drawing two was worse, because each photo was then unpacked twice. A faster computer may be enough. Otherwise, the server could send smaller copies, which needs an image library.
+- A saved label survives a killed server, and an unsaved one survives a closed tab, in the browser's storage.
+- `blood-web` has no load or error event for images. We ask the server whether the file is there, and watch the image's size. A damaged file is reported after 8 s.
+- The status line says "Saving" only when a save takes over 300 ms, so that it does not flicker.
+- Label keys and `Enter` do nothing until the item is visible, so nobody labels a picture they have not seen.
+- The strip groups items when there are more than 200.
+
+Not tested: Firefox, Safari, touch, a screen reader, CSV files in the browser (only the parser), datasets mixing text and images.
+
+The step 1 test screens are gone. Their code for word selection, boxes, audio slices and large videos is in git at `0105e09`, for steps 4 to 6.
 
 ### 4. Text spans
 

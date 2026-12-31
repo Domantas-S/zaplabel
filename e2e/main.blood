@@ -1,0 +1,400 @@
+/// `zaplabel-e2e --test NAME --chrome PATH [--shots DIR]`. Each test has its own server, browser and copy of a
+/// dataset, so several can run at the same time. Measure speed with nothing else running.
+namespace zap.e2e
+
+@derive(cli.Command)
+pub struct Args {
+    @cli.Command(long: "test", help: "text, pictures, photos, offline, closed, keys or missing")
+    pub which: str
+    @cli.Command(long: "chrome", help: "Path to Chromium")
+    pub chrome: str
+    @cli.Command(long: "root", help: "The repository", default: ".")
+    pub root: str
+    @cli.Command(long: "shots", help: "Folder for screenshots", default: "target/e2e")
+    pub shots: str
+}
+
+/// A running server on a dataset copy.
+pub linear struct Server { child: std.sys.IoChild, port: str, data: str }
+
+priv fn start_program(cmd: std.sys.Command) -> std.sys.IoChild needs { std.sys.Process } fails { Failed } {
+    std.sys.spawn_io(cmd, .{ stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }) catch { _ => fail Failed { what: "could not start ${cmd.program}" } }
+}
+
+/// Starts the server and waits until it listens. Port 0 picks a free one.
+priv fn start_server(root: str, data: str, port: str) -> (std.sys.IoChild, str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Failed }
+{
+    let port_file = "${data}.port"
+    std.sys.Fs.remove(port_file) ?? ()
+    let cmd = std.sys.command("${root}/target/zaplabel")
+    for a in ["--root", root.clone(), "--data", data.clone(), "--port", port.clone(), "--port-file", port_file.clone(), "--dev"] {
+        std.sys.arg(mut cmd, a)
+    }
+    let child = start_program(cmd)?
+    errdefer std.sys.IoChild.abort(move child)
+    let got = wait_file(port_file)?.trim()
+    (move child, move got)
+}
+
+priv fn Server.start(root: str, data: str) -> Server needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Failed } {
+    let (child, port) = start_server(root, data, "0")?
+    Server { child: move child, port: move port, data: data.clone() }
+}
+
+/// Kills the server the way a crash would, with no chance to tidy up.
+priv fn Server.crash(s: Server) needs { std.sys.Process } fails { Failed } {
+    std.sys.Process.kill(s.child.pid().to_u64(), 9i32) catch { _ => fail Failed { what: "could not kill the server" } }
+}
+
+/// Starts it again on the same port and data.
+priv fn Server.again(mut s: Server, root: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Failed } {
+    let (child, _port) = start_server(root, s.data, s.port)?
+    let old = std.mem.replace(mut s.child, move child)
+    std.sys.IoChild.abort(move old)
+}
+
+priv fn Server.stop(move s: Server) needs { std.sys.Process } {
+    let Server { child, .. } = move s
+    std.sys.IoChild.abort(move child)
+}
+
+/// The labels on disk, read the same way the server reads them.
+priv fn read_log(data: str) -> zap.core.Log needs { std.sys.Fs } fails { Failed } {
+    let bytes = std.sys.Fs.read("${data}/labels.jsonl") catch { _ => fail Failed { what: "no labels.jsonl" } }
+    zap.core.Log.parse(bytes)
+}
+
+priv fn expect(ok: bool, what: str) fails { Failed } { if !ok { fail Failed { what: what.clone() } } }
+
+priv fn count(log: zap.core.Log, status: zap.core.Status) -> u64 {
+    let n: u64 = 0u64
+    log.states.for_each { _id, s => if s.status == status { n += 1u64 } }
+    n
+}
+
+priv fn labels_of(log: zap.core.Log, id: str) -> str {
+    std.text.join([a.label.clone() for a in log.state(id).annotations], "+")
+}
+
+/// The slowest of the fastest `percent`.
+priv fn percentile(move v: Vec<f64>, percent: u64) -> str {
+    v.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    std.text.fmt_f64_fixed(v[(v.len() * percent + 99u64) / 100u64 - 1u64], 1u64)
+}
+
+/// Checks the target: the next item within 50 ms for at least 95 of 100 moves. `moved` says which keys
+/// brought up the next item. Choosing a label is much faster, so counting it would hide slow moves.
+priv fn report_speed(name: str, html: str, all: [Press], moved: [bool]) needs { std.sys.Stdio } fails { Failed } {
+    expect(all.len() == moved.len(), "${moved.len()} keys were pressed, but ${all.len()} were measured")?
+    let keys = [all[i] for i in 0..all.len() if moved[i]]
+    let show = "${name}: next item, ${keys.len()} moves, p50 / p95 / max in ms:"
+    let waits = [k.wait for k in keys]
+    let codes = [k.code for k in keys]
+    let draws = [k.drawn for k in keys]
+    show.push(" waiting ${percentile(waits.clone(), 50u64)} / ${percentile(waits.clone(), 95u64)} / ${percentile(move waits, 100u64)},")
+    show.push(" our code ${percentile(codes.clone(), 50u64)} / ${percentile(codes.clone(), 95u64)} / ${percentile(move codes, 100u64)},")
+    show.push(" drawn after ${percentile(draws.clone(), 50u64)} / ${percentile(draws.clone(), 95u64)} / ${percentile(move draws, 100u64)}")
+    std.sys.Stdio.eprintln(show)
+    // The app measures up to the start of the frame after the one with the new item.
+    let from = html.find("next item: ") ?? html.len()
+    let to = html.find_from("<", from) ?? html.len()
+    std.sys.Stdio.eprintln("${name}: the app itself says ${html[from..to]}")
+    let slow = [k.drawn for k in keys if k.drawn > 50.0].len()
+    expect(slow * 20u64 <= keys.len(), "${slow} of ${keys.len()} moves took more than 50 ms")?
+}
+
+/// Labels all 100 messages by keyboard and checks every label.
+priv fn test_text(mut t: Tab, s: Server, shots: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio, tls.Tls } fails { Failed }
+{
+    t.wait("All saved")?
+    t.shot("${shots}/text.png")?
+    let moved: Vec<bool> = []
+    t.trace_start()?
+    for i in 0..100u64 {
+        t.key("${i % 5u64 + 1u64}")?
+        moved.push(false)
+        std.time.sleep(std.time.millis(60))
+        t.key("Enter")?
+        moved.push(true)
+        std.time.sleep(std.time.millis(60))
+    }
+    let times = t.trace_stop()?
+    t.wait("All 100 items are done")?
+    t.wait("Every label is saved")?
+    t.shot("${shots}/finished.png")?
+    let html = t.html()?
+    let log = read_log(s.data)?
+    let names = ["Billing", "Delivery", "Returns", "Account", "Something else"]
+    for i in 0..100u64 {
+        let id = "msg-${if i < 9u64 { "00" } else if i < 99u64 { "0" } else { "" }}${i + 1u64}"
+        expect(labels_of(log, id) == names[i % 5u64], "${id} has the wrong label: ${labels_of(log, id)}")?
+    }
+    expect(count(log, .Done) == 100u64, "not all items are done")?
+    report_speed("text", html, times, moved)?
+}
+
+/// Labels 100 pictures with the boxes they show.
+priv fn test_pictures(mut t: Tab, s: Server, name: str, shots: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio, tls.Tls } fails { Failed }
+{
+    t.wait("All saved")?
+    t.wait_gone("Loading the picture")?
+    std.time.sleep(std.time.millis(1000))
+    let moved: Vec<bool> = []
+    t.trace_start()?
+    // Time to look before choosing, then before accepting. Photos get what a quick person needs, because
+    // the browser has to unpack the next one meanwhile.
+    let look = std.time.millis(if name == "photos" { 600 } else { 120 })
+    let accept = std.time.millis(120)
+    let not_ready: u64 = 0u64
+    for i in 1..=100u64 {
+        if t.html()?.contains("Loading the picture") {
+            not_ready += 1u64
+            t.wait_gone("Loading the picture")?
+        }
+        for bit in 0..4u64 { if (i >> bit) & 1u64 == 1u64 { t.key("${bit + 1u64}")?; moved.push(false) } }
+        std.time.sleep(accept)
+        if i == 47u64 { t.shot("${shots}/${name}.png")? }
+        t.key("Enter")?
+        moved.push(true)
+        std.time.sleep(look)
+    }
+    let times = t.trace_stop()?
+    t.wait("All 100 items are done")?
+    t.wait("Every label is saved")?
+    let html = t.html()?
+    let log = read_log(s.data)?
+    let names = ["Red", "Blue", "Yellow", "Green"]
+    for i in 1..=100u64 {
+        let id = "pictures/${if i < 10u64 { "00" } else if i < 100u64 { "0" } else { "" }}${i}.jpg"
+        let want = std.text.join([names[b].clone() for b in 0..4u64 if (i >> b) & 1u64 == 1u64], "+")
+        expect(labels_of(log, id) == want, "${id}: wanted ${want}, got ${labels_of(log, id)}")?
+    }
+    std.sys.Stdio.eprintln("${name}: ${not_ready} of 100 were still loading when they came up")
+    report_speed(name, html, times, moved)?
+}
+
+priv fn label_some(mut t: Tab, n: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    // No pauses: keys arrive as fast as the browser takes them.
+    for _i in 0..n { t.key("2")?; t.key("Enter")? }
+}
+
+/// The server dies while labelling goes on, then comes back.
+priv fn test_offline(mut t: Tab, mut s: Server, root: str, shots: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Process, tls.Tls } fails { Failed }
+{
+    t.wait("All saved")?
+    label_some(mut t, 10u64)?
+    s.crash()?
+    label_some(mut t, 30u64)?
+    t.wait("not saved yet")?
+    t.wait("41 / 100")?
+    t.shot("${shots}/unsaved.png")?
+    t.shot("${shots}/unsaved-dark.png", "dark")?
+    s.again(root)?
+    t.key("r")?
+    t.wait("All saved")?
+    let log = read_log(s.data)?
+    expect(count(log, .Done) == 40u64, "${count(log, .Done)} of 40 labels survived")?
+    expect(log.bad_lines.is_empty(), "there are broken lines")?
+}
+
+/// The server dies, and then the tab is closed with unsaved labels.
+priv fn test_closed(mut t: Tab, mut s: Server, root: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Process, tls.Tls } fails { Failed }
+{
+    t.wait("All saved")?
+    label_some(mut t, 5u64)?
+    s.crash()?
+    label_some(mut t, 7u64)?
+    t.wait("not saved yet")?
+    t.go("about:blank")?
+    s.again(root)?
+    expect(count(read_log(s.data)?, .Done) < 12u64, "everything was saved already, so this tests nothing")?
+    t.go("http://127.0.0.1:${s.port}/")?
+    t.wait("13 / 100")?
+    t.wait("All saved")?
+    expect(count(read_log(s.data)?, .Done) == 12u64, "${count(read_log(s.data)?, .Done)} of 12 labels survived")?
+}
+
+/// Every action by its hotkey, and carrying on after a reload.
+priv fn test_keys(mut t: Tab, s: Server, shots: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, tls.Tls } fails { Failed }
+{
+    let url = "http://127.0.0.1:${s.port}/"
+    t.wait("All saved")?
+    t.key("Enter")?
+    t.wait("Choose a label first")?
+    t.key("3")?
+    t.wait("aria-pressed=\"true\"")?
+    t.key("Enter")?
+    t.wait("2 / 100")?
+    t.key("x")?
+    t.wait("3 / 100")?
+    t.key("f")?
+    t.wait("Unflag")?
+    t.key("j")?
+    t.key("j")?
+    t.wait("5 / 100")?
+    t.key("k")?
+    t.wait("4 / 100")?
+    // Undo takes back the flag and goes to its item, then takes back the skip.
+    t.key("z")?
+    t.wait("3 / 100")?
+    t.wait_gone("Unflag")?
+    t.key("z")?
+    t.wait("2 / 100")?
+    t.key("x")?
+    t.key("f")?
+    t.key("1")?
+    t.wait("aria-pressed=\"true\"")?
+    t.wait("All saved")?
+    t.shot("${shots}/text-dark.png", "dark")?
+    t.key("?", true)?
+    t.wait("Every item")?
+    t.shot("${shots}/keys.png")?
+    t.shot("${shots}/keys-dark.png", "dark")?
+    t.key("x")?
+    t.key("Escape")?
+    t.wait_gone("Every item")?
+    // Clicking a label must not leave it focused, or Enter would press it again.
+    t.click(1130u64, 180u64)?
+    t.wait("aria-pressed=\"true\"")?
+    t.key("Enter")?
+    t.wait("4 / 100")?
+    wait_saved(mut t)?
+    t.go(url)?
+    t.wait("All saved")?
+    t.wait("4 / 100")?
+    let log = read_log(s.data)?
+    expect(labels_of(log, "msg-001") == "Returns", "msg-001: ${labels_of(log, "msg-001")}")?
+    expect(log.state("msg-002").status == .Skipped, "msg-002 is not skipped")?
+    expect(log.state("msg-003").status == .Done && log.state("msg-003").flagged, "msg-003 is not done and flagged")?
+    // Keys pressed before an item has loaded are ignored, and this is faster than anyone can read.
+    for _i in 0..97u64 {
+        t.wait_gone("Loading this item")?
+        t.key("x")?
+    }
+    t.wait("What next")?
+    t.wait("Every label is saved")?
+    let after = read_log(s.data)?
+    expect(count(after, .Skipped) == 98u64, "${count(after, .Skipped)} of 98 skips were saved")?
+    t.shot("${shots}/end.png")?
+    t.key("1")?
+    t.wait("Going through flagged items")?
+    t.wait("3 / 100")?
+    t.key("Escape")?
+    t.wait_gone("Going through flagged items")?
+}
+
+/// Waits until nothing is left to send. The status only starts to say "Saving" after 300 ms.
+priv fn wait_saved(mut t: Tab)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    std.time.sleep(std.time.millis(400))
+    t.wait("All saved")?
+}
+
+/// Pictures that are missing or damaged, and come back.
+priv fn test_missing(mut t: Tab, s: Server, shots: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, tls.Tls } fails { Failed }
+{
+    t.wait("All saved")?
+    t.wait("This picture is missing")?
+    t.shot("${shots}/missing.png")?
+    t.shot("${shots}/missing-dark.png", "dark")?
+    t.key("1")?
+    let good = std.sys.Fs.read("${s.data}/pictures/003.jpg") catch { _ => fail Failed { what: "no picture 3" } }
+    std.sys.Fs.write("${s.data}/pictures/001.jpg", good) catch { _ => fail Failed { what: "could not write" } }
+    t.key("r")?
+    t.wait_gone("This picture is missing")?
+    t.wait_gone("Loading the picture")?
+    t.key("1")?
+    t.key("Enter")?
+    t.wait("This picture cannot be shown")?
+    t.shot("${shots}/damaged.png")?
+    t.key("x")?
+    t.wait("3 / 100")?
+    t.wait_gone("Loading the picture")?
+    t.key("2")?
+    t.wait("aria-pressed=\"true\"")?
+    t.key("Enter")?
+    t.wait("4 / 100")?
+    wait_saved(mut t)?
+    let log = read_log(s.data)?
+    expect(labels_of(log, "pictures/001.jpg") == "Red", "picture 1 was labelled while it was missing")?
+    expect(log.state("pictures/002.jpg").status == .Skipped, "picture 2 is not skipped")?
+    expect(labels_of(log, "pictures/003.jpg") == "Blue", "picture 3: ${labels_of(log, "pictures/003.jpg")}")?
+}
+
+priv fn copy_dataset(from: str, to: str) needs { std.sys.Process, std.sys.Fs } fails { Failed } {
+    std.sys.Fs.remove_tree(to) ?? ()
+    let cmd = std.sys.command("cp")
+    for a in ["-r", from.clone(), to.clone()] { std.sys.arg(mut cmd, a) }
+    let _ = std.sys.Process.run(cmd) catch { _ => fail Failed { what: "could not copy ${from}" } }
+    std.sys.Fs.remove("${to}/labels.jsonl") ?? ()
+}
+
+priv fn run_test(args: Args)
+    needs {
+        std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, std.sys.Stdio, std.sys.Process,
+        http.HostLookup, tls.Tls,
+    }
+    fails { Failed }
+{
+    let work = "${args.shots}/run-${args.which}"
+    std.sys.Fs.make_dir_all(work) catch { _ => fail Failed { what: "could not make ${work}" } }
+    let from = match args.which {
+        "pictures" | "missing" => "target/pictures",
+        "photos" => "target/photos",
+        _ => "fixtures/messages",
+    }
+    let data = "${work}/data"
+    copy_dataset("${args.root}/${from}", data)?
+    if args.which == "missing" {
+        std.sys.Fs.remove("${data}/pictures/002.jpg") ?? ()
+        std.sys.Fs.write("${data}/pictures/002.jpg", std.bytes.of_str("not a picture")) ?? ()
+    }
+    let profile = "${work}/profile"
+    std.sys.Fs.remove_tree(profile) ?? ()
+    let cmd = std.sys.command(args.chrome)
+    for a in ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--remote-debugging-port=0", "--user-data-dir=${profile}", "about:blank"] {
+        std.sys.arg(mut cmd, a)
+    }
+    let chrome = start_program(cmd)?
+    defer std.sys.IoChild.abort(move chrome)
+    let s = Server.start(args.root, data)?
+    // The file has to be there when the server lists the folder.
+    if args.which == "missing" { std.sys.Fs.remove("${data}/pictures/001.jpg") ?? () }
+    let t = Tab.open("${profile}/DevToolsActivePort") catch { Failed { what } => { Server.stop(move s); fail Failed { what } } }
+    defer Tab.drop(move t)
+    t.go("http://127.0.0.1:${s.port}/") catch { Failed { what } => { Server.stop(move s); fail Failed { what } } }
+    let r: Result<(), Failed> = match args.which {
+        "text" => try test_text(mut t, s, args.shots),
+        "pictures" | "photos" => try test_pictures(mut t, s, args.which, args.shots),
+        "offline" => try test_offline(mut t, mut s, args.root, args.shots),
+        "closed" => try test_closed(mut t, mut s, args.root),
+        "keys" => try test_keys(mut t, s, args.shots),
+        "missing" => try test_missing(mut t, s, args.shots),
+        _ => .Err(Failed { what: "there is no such test" }),
+    }
+    Server.stop(move s)
+    if move r is .Err(e) {
+        t.shot("${args.shots}/failed-${args.which}.png") ?? ()
+        fail e
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, http.LiteralLookup, tls.Disabled } {
+        let args = cli.parse_self<Args>() catch { u => return cli.report(move u) }
+        std.sys.Process.ignore_sigpipe()
+        try { run_test(args)?; std.sys.Stdio.eprintln("ok ${args.which}"); 0u8 } catch {
+            Failed { what } => { std.sys.Stdio.eprintln("FAILED ${args.which}: ${what}"); 1u8 },
+        }
+    }
+}

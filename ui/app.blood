@@ -1,329 +1,357 @@
-/// Step 1 risk test: one screen per risky part. Throwaway code, replaced in step 3.
+/// The labelling app: hotkeys, saving in the background and preloading. The label logic itself is in
+/// `zap.core`.
 namespace zap.ui
 
 @derive(Eq, Show, Default, web.Wire)
 pub struct Props {
-    pub screen: str = "keys"
-    pub text: str = ""
-    pub image_w: u32 = 1u32
-    pub image_h: u32 = 1u32
-    pub saved: u64 = 0u64
+    /// A `zap.core.Start` as JSON.
+    pub start: str = "{\"project\":{\"name\":\"\",\"labels\":[]}}"
+    /// Shows how long a key press takes to reach the screen.
+    pub dev: bool = false
 }
 
-@derive(Eq, Show, web.Wire)
-pub struct Word { pub start: u64, pub end: u64, pub text: str }
+/// An event the server has not confirmed yet, and the item it belongs to.
+@derive(Eq, Show, std.Json)
+pub struct Unsent { pub at: u64, pub event: zap.core.Event }
 
-/// Word positions, both inclusive.
-@derive(Copy, Eq, Show, web.Wire)
-pub struct Range { pub lo: u64, pub hi: u64 }
-
-/// Image pixels.
-@derive(Copy, Eq, Show, Default, web.Wire)
-pub struct Corners { pub x0: f32 = 0.0, pub y0: f32 = 0.0, pub x1: f32 = 0.0, pub y1: f32 = 0.0 }
-
-@derive(Copy, Eq, Show, web.Wire)
-pub enum Play { Stopped, Loading, Starting, Playing }
-
-@derive(Eq, Show, web.Wire)
-pub struct State {
-    pub screen: str
-    pub keys: str = ""
-    pub image: (u32, u32)
-    pub drawing: bool = false
-    pub shape: Corners = Corners {}
-    pub words: Vec<Word> = []
-    pub anchor: u64 = 0u64
-    pub cursor: u64 = 0u64
-    pub dragging: bool = false
-    pub spans: Vec<Range> = []
-    /// Media position in seconds, kept here because the browser's cannot be read.
-    pub at: f64 = 0.0
-    pub play: Play = .Stopped
-    pub play_from: f64 = 0.0
-    pub play_t0: f64 = 0.0
-    /// Two stacked videos: load the next moment in the hidden one, then swap.
-    pub double: bool = false
-    pub front: u8 = 0u8
-    pub srcs: (str, str)
-    pub swap_due: bool = false
-    pub toggles: u64 = 0u64
-    pub queue: Vec<str> = []
-    pub sending: bool = false
+/// An image being preloaded or shown.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Picture {
+    pub at: u64
+    /// The request that asks whether the file is there.
+    pub check: u64
+    pub found: bool = false
+    /// The browser knows its size, so it is on screen or ready to be.
+    pub shown: bool = false
     pub failed: bool = false
-    pub saved: u64 = 0u64
+    /// Changes the address, so that the browser asks again.
+    pub tries: u64 = 0u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct State {
+    pub session: zap.core.Session
+    pub dataset: str = ""
+    /// The app is running in the browser. Until then, the page is only the server's HTML.
+    pub ready: bool = false
+    pub queue: Vec<Unsent> = []
+    pub sending: Option<u64> = .None
+    /// The last save failed. It is tried again until it works.
+    pub failed: bool = false
+    /// Labels have been waiting long enough to say so. Not at once, or the status would flicker on every key.
+    pub waiting: bool = false
+    /// A copy of the queue is in the browser's storage.
+    pub stored: bool = false
+    /// Sending labels left over from last time. The page reloads after that.
+    pub recovering: bool = false
+    pub paging: Option<u64> = .None
+    pub page_first: u64 = 0u64
+    pub page_failed: bool = false
+    pub pictures: Vec<Picture> = []
+    /// The picture after this item may be drawn ahead, out of sight. That decodes it, which takes far
+    /// longer than anything else for a big photo.
+    pub warm: Option<u64> = .None
+    pub help: bool = false
+    /// The user tried to accept an item without a label.
+    pub hint: bool = false
     pub seed: u64 = 0u64
     pub seq: u64 = 0u64
+    pub dev: bool = false
+    pub timing: bool = false
+    pub waited_ms: f32 = 0.0
+    /// Key press to painted, for the last moves to another item.
+    pub speeds: Vec<f32> = []
+}
+
+/// The framework stores the state as bytes. JSON will do, because that only happens on hot reload.
+impl web.Wire for State {
+    fn schema() -> u64 { std.hash.xxh64(std.bytes.of_str("zap.ui.State:1"), 0u64) }
+    fn put(x: Self, mut out: web.WireOut) { out.str(std.json.encode(x)) }
+    fn take(mut src: web.WireIn) -> Self fails { web.WireError } {
+        let text = src.str()?
+        std.json.decode<State>(text) catch { std.json.Bad { .. } => fail web.WireError.BadData }
+    }
 }
 
 pub enum Msg {
-    Key(str)
-    Down(web.PointerEvent)
-    Move(web.PointerEvent)
-    Up(web.PointerEvent)
-    WordDown(u64)
-    WordEnter(u64)
-    WordUp
-    Step(i64, bool)
-    LabelSpan
-    Seek(f64)
-    TogglePlay
-    ToggleDouble
-    Swap
-    Tick(web.FrameEvent)
-    Go(web.FrameEvent)
-    Save
-    Retry
-    Reply(Result<web.Response, web.NetError>)
+    Do(zap.core.Action)
+    Choose(u64)
+    Review(zap.core.Only)
+    Stamp(web.ClockEvent)
+    Reply(u64, Result<web.Response, web.NetError>)
+    Sized(u64, web.ResizeEvent)
+    /// The file is there, but the browser has not shown it for a while.
+    Stuck(u64)
+    /// The current item has been on screen for a moment, so there is time to draw the next ones.
+    Warm(u64)
+    Recover(Option<str>)
+    TryAgain
+    StillWaiting
+    Frame(web.FrameEvent)
+    Painted(web.FrameEvent)
 }
 
-priv const CLIP: str = "/media/clip.webm"
-priv const LEAD_MS: f64 = 50.0
+/// Images before and after the current one that are kept ready.
+priv const BEHIND: u64 = 1u64
+priv const AHEAD: u64 = 6u64
+/// One, because browsers keep only a few decoded photos. With two, each was decoded twice.
+priv const WARM: u64 = 1u64
 
 pub fn init(move p: Props) -> State {
-    let words: Vec<Word> = []
-    for w in zap.core.split_words(p.text) { words.push(Word { start: w.start, end: w.end, text: w.text.clone() }) }
-    State {
-        screen: p.screen.clone(),
-        image: (p.image_w, p.image_h),
-        words,
-        saved: p.saved,
-        srcs: ("${CLIP}#t=0", ""),
+    let start = std.json.decode<zap.core.Start>(p.start) catch {
+        std.json.Bad { .. } => zap.core.Start { project: zap.core.Project { name: "", labels: [] } },
+    }
+    let dataset = start.dataset.clone()
+    State { session: zap.core.Session.new(move start), dataset, dev: p.dev }
+}
+
+pub fn on_mount(mut s: State, env: web.Env, mut c: web.Cmds<Msg>) {
+    s.ready = true
+    s.seed = env.seed.0
+    c.storage_get(storage_key(s))
+    settle(mut s, mut c)
+}
+
+priv fn storage_key(s: State) -> str { "zaplabel-unsaved-${s.dataset}" }
+
+/// Asks for whatever the items around the current one still need.
+priv fn settle(mut s: State, mut c: web.Cmds<Msg>) {
+    if s.paging is .None && !s.page_failed && s.session.missing() is .Some(first) {
+        s.page_first = first
+        s.paging = .Some(c.fetch(web.Request.get("/api/items?from=${first}&n=${zap.core.PAGE}").with_timeout(TIMEOUT)).raw())
+    }
+    let from = s.session.at.saturating_sub(BEHIND)
+    let to = std.num.min(s.session.at + AHEAD + 1u64, s.session.len())
+    s.pictures.retain { p => p.at >= from && p.at < to }
+    for i in from..to {
+        let .Some(l) = s.session.items[i] else { continue }
+        if l.item.image.is_empty() || find_picture(s, i) is .Some(_) { continue }
+        s.pictures.push(Picture { at: i, check: check_picture(i, mut c) })
     }
 }
 
-pub fn on_mount(mut s: State, env: web.Env, mut _c: web.Cmds<Msg>) { s.seed = env.seed.0 }
+priv const TIMEOUT: std.time.Duration = std.time.seconds(5)
 
-priv fn to_image(s: State, ev: web.PointerEvent) -> (f32, f32) {
-    let x = std.f32.round(ev.local_x / ev.width * s.image.0.to_f32())
-    let y = std.f32.round(ev.local_y / ev.height * s.image.1.to_f32())
-    (std.num.clamp(x, 0.0, s.image.0.to_f32()), std.num.clamp(y, 0.0, s.image.1.to_f32()))
+priv fn check_picture(at: u64, mut c: web.Cmds<Msg>) -> u64 {
+    let req = web.Request { method: .Head, url: "/image/${at}" }
+    c.fetch(move req).raw()
 }
 
-/// The clip's address for this moment. `&n=` changes it when playback starts or stops, because the
-/// browser only looks at `autoplay` after the address changes.
-priv fn clip_src(s: State) -> str {
-    // Aims at the middle of a 30 fps frame, away from the edges.
-    let t = std.text.fmt_f64_fixed(s.at + 1.0 / 60.0, 3u64)
-    "${CLIP}#t=${t}&n=${s.toggles}"
+priv fn find_picture(s: State, at: u64) -> Option<u64> { s.pictures.find_index { p => p.at == at } }
+
+pub fn picture(s: State, at: u64) -> Option<view Picture> {
+    let .Some(i) = find_picture(s, at) else { return .None }
+    s.pictures.get_view(i)
 }
 
-/// Shows `s.at` by changing the video's address.
-priv fn show_video(mut s: State) {
-    if !s.double { s.srcs.0 = clip_src(s); return }
-    if s.swap_due { return }
-    if s.front == 0u8 { s.srcs.1 = clip_src(s) } else { s.srcs.0 = clip_src(s) }
-    s.swap_due = true
+/// Whether to draw `p` behind the current picture.
+pub fn drawn_ahead(s: State, p: Picture) -> bool {
+    let .Some(from) = s.warm else { return false }
+    p.at > s.session.at && p.at <= from + WARM && !p.failed
+}
+
+/// Whether the user can see the current item, and so can label it.
+pub fn visible(s: State) -> bool {
+    let .Some(l) = s.session.now() else { return false }
+    if l.item.image.is_empty() { return true }
+    if picture(s, s.session.at) is .Some(p) { p.shown && !p.failed } else { false }
+}
+
+/// Queues an event. It is sent once the browser has said what time it is.
+priv fn save(mut s: State, move e: Option<zap.core.Event>, at: u64, mut c: web.Cmds<Msg>) {
+    let .Some(event) = move e else { return }
+    s.seq += 1u64
+    event.event_id = "${s.seed}-${s.seq}"
+    s.queue.push(Unsent { at, event: move event })
+    c.clock("stamp")
 }
 
 priv fn send_next(mut s: State, mut c: web.Cmds<Msg>) {
-    if s.sending || s.queue.is_empty() { return }
-    s.sending = true
-    s.failed = false
-    let req = web.Request.post("/api/events", .Json(s.queue[0].clone())).with_timeout(std.time.seconds(3))
-    let _ = c.fetch(move req)
+    if s.sending is .Some(_) || s.queue.is_empty() || s.queue[0].event.time.is_empty() { return }
+    let req = web.Request.post("/api/events", .Json(std.json.encode(s.queue[0].event))).with_timeout(TIMEOUT)
+    s.sending = .Some(c.fetch(move req).raw())
 }
 
-priv fn start_audio(mut s: State, mut c: web.Cmds<Msg>) {
-    s.play = .Loading
-    let b = web.AudioBuffer.new()
-    b.unlock()
-    b.stop(1u32, 0.0)
-    c.audio(b.to_vec())
-    let ms = std.f64.round(s.at * 1000.0).to_u64()
-    let _ = c.fetch(web.Request.get("/slice/sweep.wav?start=${ms}&len=20000"))
-}
-
-/// Turns the WAV slice into samples. Loading them here, not by address, tells us when they are ready.
-priv fn load_samples(body: [u8]) -> Vec<u8> {
-    let samples: Vec<f32> = Vec.with_capacity<f32>(body.len() / 2u64)
-    let i: u64 = 44u64
-    while i + 1u64 < body.len() {
-        let raw = body[i].to_i32() + body[i + 1u64].to_i32() * 256i32
-        let v = if raw >= 32768i32 { raw - 65536i32 } else { raw }
-        samples.push(v.to_f32() / 32768.0)
-        i += 2u64
+/// Keeps unsaved labels in the browser's storage while saving fails, in case the tab is closed.
+priv fn store(mut s: State, mut c: web.Cmds<Msg>) {
+    if s.failed && !s.queue.is_empty() {
+        c.storage_set(storage_key(s), std.json.encode(s.queue))
+        s.stored = true
+    } else if s.stored && s.queue.is_empty() {
+        c.storage_remove(storage_key(s))
+        s.stored = false
     }
-    let b = web.AudioBuffer.new()
-    b.load_pcm_f32(1u32, 48000u32, 1u16, samples)
-    b.to_vec()
 }
 
-priv fn reply(mut s: State, move r: Result<web.Response, web.NetError>, mut c: web.Cmds<Msg>) {
-    if s.screen == "audio" {
-        match move r {
-            .Ok(resp) => {
-                if s.play != .Loading { return }
-                c.audio(load_samples(resp.body))
-                s.play = .Starting
-                c.request_frame("go")
+priv fn saved(mut s: State, ok: bool, mut c: web.Cmds<Msg>) {
+    s.sending = .None
+    s.failed = !ok
+    if ok && !s.queue.is_empty() { let _: Option<Unsent> = try s.queue.remove(0u64) }
+    store(mut s, mut c)
+    s.waiting = !s.queue.is_empty() && (s.waiting || !ok)
+    if !ok { return }
+    if s.queue.is_empty() && s.recovering { c.reload(); return }
+    send_next(mut s, mut c)
+}
+
+priv fn reply(mut s: State, id: u64, move r: Result<web.Response, web.NetError>, mut c: web.Cmds<Msg>) {
+    if s.sending == .Some(id) { saved(mut s, r is .Ok(_), mut c); return }
+    if s.paging == .Some(id) {
+        s.paging = .None
+        let page: Option<Vec<zap.core.Loaded>> = match r {
+            .Ok(resp) => try { std.json.decode_bytes<Vec<zap.core.Loaded>>(resp.body)? },
+            .Err(_) => .None,
+        }
+        match move page {
+            .Some(items) if !items.is_empty() => {
+                s.session.receive(s.page_first, move items)
+                settle(mut s, mut c)
             },
-            .Err(_) => s.play = .Stopped,
+            _ => s.page_failed = true,
         }
         return
     }
-    s.sending = false
-    match move r {
-        .Ok(resp) => {
-            if !s.queue.is_empty() { let _ = s.queue.remove(0u64) ?? "" }
-            s.saved = std.num.parse_u64(resp.text()) ?? s.saved
-            send_next(mut s, mut c)
-        },
-        .Err(_) => s.failed = true,
+    let .Some(i) = s.pictures.find_index { p => p.check == id } else { c.skip_draw(); return }
+    s.pictures[i].found = r is .Ok(_)
+    s.pictures[i].failed = r is .Err(_)
+}
+
+priv fn act(mut s: State, a: zap.core.Action, mut c: web.Cmds<Msg>) {
+    if s.help {
+        if a == .Help || a == .Close { s.help = false } else { c.skip_draw() }
+        return
     }
+    let at = s.session.at
+    match a {
+        .Accept => {
+            if !visible(s) { c.skip_draw(); return }
+            if !s.session.can_accept() { s.hint = true; return }
+            save(mut s, s.session.accept(), at, mut c)
+        },
+        .Next => s.session.next(),
+        .Previous => s.session.previous(),
+        .Undo => {
+            let e = s.session.undo()
+            save(mut s, move e, s.session.at, mut c)
+        },
+        .Skip => save(mut s, s.session.skip(), at, mut c),
+        .Flag => save(mut s, s.session.flag(), at, mut c),
+        .Retry => { try_again(mut s, mut c); retry_picture(mut s, mut c) },
+        .Help => s.help = true,
+        .Close => s.session.only = .All,
+    }
+}
+
+priv fn try_again(mut s: State, mut c: web.Cmds<Msg>) {
+    s.page_failed = false
+    settle(mut s, mut c)
+    send_next(mut s, mut c)
+}
+
+priv fn retry_picture(mut s: State, mut c: web.Cmds<Msg>) {
+    let .Some(i) = find_picture(s, s.session.at) else { return }
+    if !s.pictures[i].failed { return }
+    let tries = s.pictures[i].tries + 1u64
+    s.pictures[i] = Picture { at: s.session.at, check: check_picture(s.session.at, mut c), tries }
 }
 
 pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
+    let at = s.session.at
     match move msg {
-        .Key(k) => s.keys.push(k),
-        .Down(ev) => {
-            if ev.button != 0u8 { return }
-            c.set_pointer_capture(.Select("#stage"), ev.pointer_id)
-            let (x, y) = to_image(s, ev)
-            s.shape = Corners { x0: x, y0: y, x1: x, y1: y }
-            s.drawing = true
+        .Do(a) => {
+            if s.recovering { c.skip_draw(); return }
+            s.hint = false
+            act(mut s, a, mut c)
         },
-        .Move(ev) => {
-            if !s.drawing { c.skip_draw(); return }
-            let (x, y) = to_image(s, ev)
-            s.shape.x1 = x
-            s.shape.y1 = y
+        .Choose(i) => {
+            if s.recovering || s.help || !visible(s) { c.skip_draw(); return }
+            s.hint = false
+            save(mut s, s.session.choose(i), at, mut c)
         },
-        .Up(ev) => {
-            if !s.drawing { return }
-            let (x, y) = to_image(s, ev)
-            s.shape.x1 = x
-            s.shape.y1 = y
-            s.drawing = false
-        },
-        .WordDown(i) => { s.anchor = i; s.cursor = i; s.dragging = true },
-        .WordEnter(i) => if s.dragging { s.cursor = i } else { c.skip_draw() },
-        .WordUp => { s.dragging = false },
-        .Step(by, extend) => {
-            let to = s.cursor.to_i64() + by
-            let last = s.words.len().to_i64() - 1i64
-            s.cursor = std.num.clamp(to, 0i64, std.num.max(last, 0i64)).to_u64()
-            if !extend { s.anchor = s.cursor }
-            c.scroll_into_view(.Select(".cur"))
-        },
-        .LabelSpan => s.spans.push(selection(s)),
-        .Seek(by) => {
-            s.at = std.num.max(s.at + by, 0.0)
-            if s.screen == "video" {
-                s.play = .Stopped
-                show_video(mut s)
-            } else if s.play != .Stopped {
-                start_audio(mut s, mut c)
-            }
-        },
-        .TogglePlay => {
-            if s.screen == "audio" {
-                if s.play == .Stopped { start_audio(mut s, mut c); return }
-                let b = web.AudioBuffer.new()
-                b.stop(1u32, 0.0)
-                c.audio(b.to_vec())
-                s.play = .Stopped
-                return
-            }
-            s.toggles += 1u64
-            if s.play == .Stopped {
-                s.play = .Starting
-                s.play_from = s.at
-            } else {
-                s.play = .Stopped
-            }
-            show_video(mut s)
-        },
-        .ToggleDouble => { s.double = !s.double },
-        .Swap => {
-            s.swap_due = false
-            s.front = 1u8 - s.front
-            let shown = if s.front == 0u8 { s.srcs.0.clone() } else { s.srcs.1.clone() }
-            if shown != clip_src(s) { show_video(mut s) }
-        },
-        .Go(f) => {
-            if s.play != .Starting { return }
-            let b = web.AudioBuffer.new()
-            b.play(1u32, 1u32, 1.0, 1.0, 0.0, false, (LEAD_MS / 1000.0).to_f32())
-            c.audio(b.to_vec())
-            s.play = .Playing
-            s.play_from = s.at
-            s.play_t0 = f.now_ms + LEAD_MS
-        },
-        .Tick(f) => {
-            if s.play == .Starting {
-                s.play = .Playing
-                s.play_t0 = f.now_ms
-            }
-            s.at = std.num.max(s.play_from + (f.now_ms - s.play_t0) / 1000.0, s.play_from)
-        },
-        .Save => {
-            s.seq += 1u64
-            let e = zap.core.Event {
-                event_id: "${s.seed}-${s.seq}",
-                r#type: "save",
-                item_id: "doc-${s.seq}",
-                annotations: [zap.core.Annotation { kind: "choice", label: "POSITIVE" }],
-            }
-            s.queue.push(std.json.encode(e))
+        .Review(only) => if s.help { c.skip_draw() } else { s.session.review(only) },
+        .Stamp(t) => {
+            let now = std.time.format_rfc3339(std.time.Timestamp { ns: t.epoch_ms * 1_000_000i64 })
+            for u in mut s.queue { if u.event.time.is_empty() { u.event.time = now.clone() } }
+            store(mut s, mut c)
             send_next(mut s, mut c)
+            c.skip_draw()
         },
-        .Retry => send_next(mut s, mut c),
-        .Reply(r) => reply(mut s, move r, mut c),
+        .Reply(id, r) => reply(mut s, id, move r, mut c),
+        .Sized(i, size) => {
+            let .Some(k) = find_picture(s, i) else { c.skip_draw(); return }
+            if size.width < 1.0 || s.pictures[k].shown { c.skip_draw(); return }
+            s.pictures[k].shown = true
+            s.pictures[k].failed = false
+        },
+        .Stuck(i) => if find_picture(s, i) is .Some(k) && !s.pictures[k].shown { s.pictures[k].failed = true },
+        .Warm(i) => if i == at { s.warm = .Some(i) } else { c.skip_draw() },
+        .Recover(text) => {
+            let left: Option<Vec<Unsent>> = if text is .Some(t) { try { std.json.decode<Vec<Unsent>>(t)? } } else { .None }
+            let .Some(old) = move left else { c.skip_draw(); return }
+            if old.is_empty() { c.skip_draw(); return }
+            let newer = std.mem.take(mut s.queue)
+            for u in move newer { old.push(move u) }
+            s.queue = move old
+            s.stored = true
+            s.recovering = true
+            c.clock("stamp")
+        },
+        .TryAgain => try_again(mut s, mut c),
+        .StillWaiting => s.waiting = true,
+        .Frame(f) => { s.waited_ms = f.dt_ms; c.request_frame("painted"); c.skip_draw() },
+        .Painted(f) => {
+            s.timing = false
+            s.speeds.push(s.waited_ms + f.dt_ms)
+            if s.speeds.len() > 200u64 { let _: Option<f32> = try s.speeds.remove(0u64) }
+        },
     }
-}
-
-pub fn selection(s: State) -> Range {
-    if s.anchor <= s.cursor { Range { lo: s.anchor, hi: s.cursor } } else { Range { lo: s.cursor, hi: s.anchor } }
+    if s.session.at == at { return }
+    settle(mut s, mut c)
+    c.scroll_to(0.0, 0.0)
+    // The frame after the next one starts once the new item has been painted.
+    if s.dev && !s.timing { s.timing = true; c.request_frame("frame") }
 }
 
 pub fn listen(s: State, mut sub: web.Subs<Msg>) {
-    let held = web.ShortcutOptions { repeat: true }
-    let shift = web.ShortcutOptions { shift: true, repeat: true }
-    match s.screen {
-        "keys" => {
-            for i in 1..10u64 { sub.shortcut("${i}", .Key("${i}")) }
-            sub.shortcut("j", .Key("j"), held)
-            sub.shortcut("k", .Key("k"), held)
-            sub.shortcut("z", .Key("z"))
-            sub.shortcut("Enter", .Key("E"))
-            sub.shortcut(" ", .Key("_"))
-            sub.shortcut("Tab", .Key("T"))
-            sub.shortcut("Backspace", .Key("B"))
-            sub.shortcut("ArrowRight", .Key(">"), held)
-            sub.shortcut("ArrowRight", .Key("}"), shift)
-            sub.shortcut("?", .Key("?"), shift)
-        },
-        // Declared so the page loads `blood-host.js` before the first drag needs pointer capture.
-        "box" => sub.window_blur(.Key("")),
-        "spans" => {
-            sub.window_blur(.WordUp)
-            sub.shortcut("ArrowRight", .Step(1i64, false), held)
-            sub.shortcut("ArrowLeft", .Step(-1i64, false), held)
-            sub.shortcut("ArrowRight", .Step(1i64, true), shift)
-            sub.shortcut("ArrowLeft", .Step(-1i64, true), shift)
-            sub.shortcut("1", .LabelSpan)
-        },
-        "video" | "audio" => {
-            sub.shortcut("ArrowRight", .Seek(1.0 / 30.0), held)
-            sub.shortcut("ArrowLeft", .Seek(-1.0 / 30.0), held)
-            sub.shortcut("ArrowRight", .Seek(1.0), shift)
-            sub.shortcut("ArrowLeft", .Seek(-1.0), shift)
-            sub.shortcut(" ", .TogglePlay)
-            sub.shortcut("d", .ToggleDouble)
-            sub.frame("go") { f => .Go(f) }
-            if s.play == .Playing || (s.screen == "video" && s.play == .Starting) {
-                sub.animation_frame { f => .Tick(f) }
-            }
-            if s.swap_due { sub.after("swap", std.time.millis(400), .Swap) }
-            sub.responses { _id, move r => .Reply(move r) }
-        },
-        "save" => {
-            sub.shortcut("Enter", .Save, held)
-            sub.responses { _id, move r => .Reply(move r) }
-            if s.failed { sub.after("retry", std.time.millis(500), .Retry) }
-        },
-        _ => {},
+    for h in s.session.project.keys.table() {
+        let held = h.action == .Next || h.action == .Previous
+        sub.shortcut(h.key, .Do(h.action), web.ShortcutOptions { repeat: held })
+        // Some keyboards need Shift for signs such as `?`, and others do not.
+        if is_sign(h.key) { sub.shortcut(h.key, .Do(h.action), web.ShortcutOptions { shift: true, repeat: held }) }
     }
+    if s.session.at_end() {
+        sub.shortcut("1", .Review(.Flagged))
+        sub.shortcut("2", .Review(.Skipped))
+        sub.shortcut("3", .Review(.Open))
+    } else {
+        let labels = s.session.project.labels
+        for i in 0..labels.len() { sub.shortcut(labels[i].key, .Choose(i)) }
+    }
+    if !s.pictures.is_empty() && visible(s) && s.warm != .Some(s.session.at) {
+        sub.after("warm-${s.session.at}", std.time.millis(30), .Warm(s.session.at))
+    }
+    sub.clock("stamp") { t => .Stamp(t) }
+    sub.storage(storage_key(s)) { move v => .Recover(move v) }
+    sub.responses { id, move r => .Reply(id.raw(), move r) }
+    if !s.queue.is_empty() && !s.waiting { sub.after("waiting", std.time.millis(300), .StillWaiting) }
+    if s.failed || s.page_failed { sub.after("again", std.time.seconds(2), .TryAgain) }
+    for p in s.pictures {
+        // The image element is there only once the file is found. A listener set up earlier finds nothing.
+        if p.shown || !p.found { continue }
+        let i = p.at
+        sub.resize("size-${i}-${p.tries}", .Select("#picture-${i}-${p.tries}")) { e => .Sized(i, e) }
+        if i == s.session.at && !p.failed { sub.after("stuck-${i}-${p.tries}", std.time.seconds(8), .Stuck(i)) }
+    }
+    if s.dev {
+        sub.frame("frame") { f => .Frame(f) }
+        sub.frame("painted") { f => .Painted(f) }
+    }
+}
+
+priv fn is_sign(key: str) -> bool {
+    if key.len() != 1u64 { return false }
+    let b = key.byte(0u64)
+    !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9'))
 }
 
 pub fn app() -> web.App<State, Msg, Props> {
