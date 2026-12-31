@@ -1,10 +1,23 @@
 namespace zap.ui
 
-test "counter goes up and down" {
-    let s = init(Props { start: 3i64 })
+test "dragging backwards selects the same words" {
+    let s = init(Props { screen: "spans", text: "a b c d" })
     let c = web.Cmds.new<Msg>()
-    on(mut s, .Inc, mut c)
-    on(mut s, .Inc, mut c)
-    on(mut s, .Dec, mut c)
-    assert s.count == 4i64
+    on(mut s, .WordDown(3u64), mut c)
+    on(mut s, .WordEnter(1u64), mut c)
+    on(mut s, .WordUp, mut c)
+    on(mut s, .WordEnter(0u64), mut c)
+    assert selection(s) == Range { lo: 1u64, hi: 3u64 }
+}
+
+test "a failed save stays in the queue" {
+    let s = init(Props { screen: "save" })
+    let c = web.Cmds.new<Msg>()
+    on(mut s, .Save, mut c)
+    on(mut s, .Save, mut c)
+    on(mut s, .Reply(.Err(.Offline)), mut c)
+    assert s.queue.len() == 2u64 && s.failed
+    on(mut s, .Retry, mut c)
+    on(mut s, .Reply(.Ok(web.Response { body: std.bytes.of_str("7") })), mut c)
+    assert s.queue.len() == 1u64 && s.saved == 7u64
 }

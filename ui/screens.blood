@@ -1,0 +1,112 @@
+/// Drawing for the risk test screens.
+namespace zap.ui
+
+priv const CHUNK: u64 = 50u64
+
+@overflow(wrap)
+priv fn mix(h: u64, x: u64) -> u64 { (h ^ x) * 0x100000001b3u64 }
+
+/// Changes when any word of the chunk looks different, so the others are not drawn again.
+priv fn chunk_rev(s: State, from: u64, to: u64, sel: Range) -> u64 {
+    let h: u64 = 0xcbf29ce484222325u64
+    for i in from..to {
+        let bits: u64 = 0u64
+        if i >= sel.lo && i <= sel.hi { bits += 1u64 }
+        if i == s.cursor { bits += 2u64 }
+        for j in 0..s.spans.len() { if i >= s.spans[j].lo && i <= s.spans[j].hi { bits += 4u64 } }
+        h = mix(h, bits)
+    }
+    if h == 0u64 { 1u64 } else { h }
+}
+
+priv fn draw_word(s: State, i: u64, sel: Range, mut v: web.View<Msg>) {
+    v.el("span", class: "w") { v =>
+        if i >= sel.lo && i <= sel.hi { v.class("sel") }
+        if i == s.cursor { v.class("cur") }
+        for j in 0..s.spans.len() { if i >= s.spans[j].lo && i <= s.spans[j].hi { v.class("lab"); break } }
+        v.on(web.POINTER_DOWN, web.Listen { prevent: true }) { _ev => .Some(.WordDown(i)) }
+        v.on(web.POINTER_ENTER) { _ev => .Some(.WordEnter(i)) }
+        v.text(s.words[i].text)
+    }
+    v.text(" ")
+}
+
+priv fn draw_spans(s: State, mut v: web.View<Msg>) {
+    let sel = selection(s)
+    if !s.words.is_empty() {
+        let quote = ""
+        for i in sel.lo..=sel.hi {
+            if i > sel.lo { quote.push(" ") }
+            quote.push(s.words[i].text)
+        }
+        v.el("output", id: "out") { v => v.text("${s.words[sel.lo].start} ${s.words[sel.hi].end} ${quote}") }
+    }
+    v.div(id: "text") { v =>
+        v.on(web.POINTER_UP) { _ev => .Some(.WordUp) }
+        let from: u64 = 0u64
+        while from < s.words.len() {
+            let to = std.num.min(from + CHUNK, s.words.len())
+            v.memo(from + 1u64, chunk_rev(s, from, to, sel)) { v =>
+                v.p { v => for i in from..to { draw_word(s, i, sel, mut v) } }
+            }
+            from = to
+        }
+    }
+}
+
+priv fn draw_box(s: State, mut v: web.View<Msg>) {
+    let b = s.shape
+    let (x0, x1) = (std.num.min(b.x0, b.x1), std.num.max(b.x0, b.x1))
+    let (y0, y1) = (std.num.min(b.y0, b.y1), std.num.max(b.y0, b.y1))
+    let (w, h) = (s.image.0.to_f32(), s.image.1.to_f32())
+    v.el("output", id: "out") { v => v.text("${x0} ${y0} ${x1} ${y1}") }
+    v.div(id: "stage") { v =>
+        v.on(web.POINTER_DOWN, web.Listen { prevent: true }) { ev => .Some(.Down(ev)) }
+        v.on(web.POINTER_MOVE) { ev => .Some(.Move(ev)) }
+        v.on(web.POINTER_UP) { ev => .Some(.Up(ev)) }
+        v.el("img") { v => v.attr("src", "/media/photo.png"); v.attr("draggable", "false"); v.attr("alt", "") }
+        if x1 > x0 && y1 > y0 {
+            v.div(class: "box") { v =>
+                v.attr("style", "left:${x0 / w * 100.0}%;top:${y0 / h * 100.0}%;width:${(x1 - x0) / w * 100.0}%;height:${(y1 - y0) / h * 100.0}%")
+            }
+        }
+    }
+}
+
+priv fn draw_clip(src: str, name: str, front: bool, playing: bool, mut v: web.View<Msg>) {
+    v.el("video", id: name) { v =>
+        if front { v.class("front") }
+        if !src.is_empty() { v.attr("src", src) }
+        v.attr("preload", "auto")
+        v.attr("muted", "")
+        if playing { v.attr("autoplay", "") }
+    }
+}
+
+priv fn draw_media(s: State, mut v: web.View<Msg>) {
+    v.el("output", id: "out") { v => v.text("${std.text.fmt_f64_fixed(s.at, 3u64)} ${s.play}") }
+    if s.screen == "video" {
+        let playing = s.play != .Stopped
+        v.div(id: "clips") { v =>
+            draw_clip(s.srcs.0, "clip0", s.front == 0u8, playing, mut v)
+            draw_clip(s.srcs.1, "clip1", s.front == 1u8, playing, mut v)
+        }
+    }
+}
+
+pub fn draw(s: State, mut v: web.View<Msg>) {
+    v.main { v =>
+        match s.screen {
+            "box" => draw_box(s, mut v),
+            "spans" => draw_spans(s, mut v),
+            "video" | "audio" => draw_media(s, mut v),
+            "seek" => v.el("video", id: "clip0", class: "front") { v =>
+                v.attr("src", CLIP)
+                v.attr("controls", "")
+                v.attr("muted", "")
+            },
+            "save" => v.el("output", id: "out") { v => v.text("saved ${s.saved} unsaved ${s.queue.len()}") },
+            _ => v.el("output", id: "out") { v => v.text(s.keys) },
+        }
+    }
+}

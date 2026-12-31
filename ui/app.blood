@@ -1,39 +1,331 @@
-/// Step 0 counter: proves the server, WebAssembly and hydration are wired together.
+/// Step 1 risk test: one screen per risky part. Throwaway code, replaced in step 3.
 namespace zap.ui
 
-@derive(Copy, Eq, Show, Default, web.Wire)
+@derive(Eq, Show, Default, web.Wire)
 pub struct Props {
-    pub start: i64 = 0i64
+    pub screen: str = "keys"
+    pub text: str = ""
+    pub image_w: u32 = 1u32
+    pub image_h: u32 = 1u32
+    pub saved: u64 = 0u64
 }
 
+@derive(Eq, Show, web.Wire)
+pub struct Word { pub start: u64, pub end: u64, pub text: str }
+
+/// Word positions, both inclusive.
+@derive(Copy, Eq, Show, web.Wire)
+pub struct Range { pub lo: u64, pub hi: u64 }
+
+/// Image pixels.
 @derive(Copy, Eq, Show, Default, web.Wire)
+pub struct Corners { pub x0: f32 = 0.0, pub y0: f32 = 0.0, pub x1: f32 = 0.0, pub y1: f32 = 0.0 }
+
+@derive(Copy, Eq, Show, web.Wire)
+pub enum Play { Stopped, Loading, Starting, Playing }
+
+@derive(Eq, Show, web.Wire)
 pub struct State {
-    pub count: i64 = 0i64
+    pub screen: str
+    pub keys: str = ""
+    pub image: (u32, u32)
+    pub drawing: bool = false
+    pub shape: Corners = Corners {}
+    pub words: Vec<Word> = []
+    pub anchor: u64 = 0u64
+    pub cursor: u64 = 0u64
+    pub dragging: bool = false
+    pub spans: Vec<Range> = []
+    /// Media position in seconds, kept here because the browser's cannot be read.
+    pub at: f64 = 0.0
+    pub play: Play = .Stopped
+    pub play_from: f64 = 0.0
+    pub play_t0: f64 = 0.0
+    /// Two stacked videos: load the next moment in the hidden one, then swap.
+    pub double: bool = false
+    pub front: u8 = 0u8
+    pub srcs: (str, str)
+    pub swap_due: bool = false
+    pub toggles: u64 = 0u64
+    pub queue: Vec<str> = []
+    pub sending: bool = false
+    pub failed: bool = false
+    pub saved: u64 = 0u64
+    pub seed: u64 = 0u64
+    pub seq: u64 = 0u64
 }
 
-@derive(Copy, Eq, Show)
 pub enum Msg {
-    Dec
-    Inc
+    Key(str)
+    Down(web.PointerEvent)
+    Move(web.PointerEvent)
+    Up(web.PointerEvent)
+    WordDown(u64)
+    WordEnter(u64)
+    WordUp
+    Step(i64, bool)
+    LabelSpan
+    Seek(f64)
+    TogglePlay
+    ToggleDouble
+    Swap
+    Tick(web.FrameEvent)
+    Go(web.FrameEvent)
+    Save
+    Retry
+    Reply(Result<web.Response, web.NetError>)
 }
 
-pub fn init(move p: Props) -> State { State { count: p.start } }
+priv const CLIP: str = "/media/clip.webm"
+priv const LEAD_MS: f64 = 50.0
 
-pub fn on(mut s: State, move msg: Msg, mut _c: web.Cmds<Msg>) {
-    match msg {
-        .Dec => s.count -= 1i64,
-        .Inc => s.count += 1i64,
+pub fn init(move p: Props) -> State {
+    let words: Vec<Word> = []
+    for w in zap.core.split_words(p.text) { words.push(Word { start: w.start, end: w.end, text: w.text.clone() }) }
+    State {
+        screen: p.screen.clone(),
+        image: (p.image_w, p.image_h),
+        words,
+        saved: p.saved,
+        srcs: ("${CLIP}#t=0", ""),
     }
 }
 
-pub fn draw(s: State, mut v: web.View<Msg>) {
-    v.cls("div", "counter") { v =>
-        v.button("dec", "-", .Dec, label: "Decrement")
-        v.cls_text("span", "count", "${s.count}")
-        v.button("inc", "+", .Inc, label: "Increment")
+pub fn on_mount(mut s: State, env: web.Env, mut _c: web.Cmds<Msg>) { s.seed = env.seed.0 }
+
+priv fn to_image(s: State, ev: web.PointerEvent) -> (f32, f32) {
+    let x = std.f32.round(ev.local_x / ev.width * s.image.0.to_f32())
+    let y = std.f32.round(ev.local_y / ev.height * s.image.1.to_f32())
+    (std.num.clamp(x, 0.0, s.image.0.to_f32()), std.num.clamp(y, 0.0, s.image.1.to_f32()))
+}
+
+/// The clip's address for this moment. `&n=` changes it when playback starts or stops, because the
+/// browser only looks at `autoplay` after the address changes.
+priv fn clip_src(s: State) -> str {
+    // Aims at the middle of a 30 fps frame, away from the edges.
+    let t = std.text.fmt_f64_fixed(s.at + 1.0 / 60.0, 3u64)
+    "${CLIP}#t=${t}&n=${s.toggles}"
+}
+
+/// Shows `s.at` by changing the video's address.
+priv fn show_video(mut s: State) {
+    if !s.double { s.srcs.0 = clip_src(s); return }
+    if s.swap_due { return }
+    if s.front == 0u8 { s.srcs.1 = clip_src(s) } else { s.srcs.0 = clip_src(s) }
+    s.swap_due = true
+}
+
+priv fn send_next(mut s: State, mut c: web.Cmds<Msg>) {
+    if s.sending || s.queue.is_empty() { return }
+    s.sending = true
+    s.failed = false
+    let req = web.Request.post("/api/events", .Json(s.queue[0].clone())).with_timeout(std.time.seconds(3))
+    let _ = c.fetch(move req)
+}
+
+priv fn start_audio(mut s: State, mut c: web.Cmds<Msg>) {
+    s.play = .Loading
+    let b = web.AudioBuffer.new()
+    b.unlock()
+    b.stop(1u32, 0.0)
+    c.audio(b.to_vec())
+    let ms = std.f64.round(s.at * 1000.0).to_u64()
+    let _ = c.fetch(web.Request.get("/slice/sweep.wav?start=${ms}&len=20000"))
+}
+
+/// Turns the WAV slice into samples. Loading them here, not by address, tells us when they are ready.
+priv fn load_samples(body: [u8]) -> Vec<u8> {
+    let samples: Vec<f32> = Vec.with_capacity<f32>(body.len() / 2u64)
+    let i: u64 = 44u64
+    while i + 1u64 < body.len() {
+        let raw = body[i].to_i32() + body[i + 1u64].to_i32() * 256i32
+        let v = if raw >= 32768i32 { raw - 65536i32 } else { raw }
+        samples.push(v.to_f32() / 32768.0)
+        i += 2u64
+    }
+    let b = web.AudioBuffer.new()
+    b.load_pcm_f32(1u32, 48000u32, 1u16, samples)
+    b.to_vec()
+}
+
+priv fn reply(mut s: State, move r: Result<web.Response, web.NetError>, mut c: web.Cmds<Msg>) {
+    if s.screen == "audio" {
+        match move r {
+            .Ok(resp) => {
+                if s.play != .Loading { return }
+                c.audio(load_samples(resp.body))
+                s.play = .Starting
+                c.request_frame("go")
+            },
+            .Err(_) => s.play = .Stopped,
+        }
+        return
+    }
+    s.sending = false
+    match move r {
+        .Ok(resp) => {
+            if !s.queue.is_empty() { let _ = s.queue.remove(0u64) ?? "" }
+            s.saved = std.num.parse_u64(resp.text()) ?? s.saved
+            send_next(mut s, mut c)
+        },
+        .Err(_) => s.failed = true,
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
+    match move msg {
+        .Key(k) => s.keys.push(k),
+        .Down(ev) => {
+            if ev.button != 0u8 { return }
+            c.set_pointer_capture(.Select("#stage"), ev.pointer_id)
+            let (x, y) = to_image(s, ev)
+            s.shape = Corners { x0: x, y0: y, x1: x, y1: y }
+            s.drawing = true
+        },
+        .Move(ev) => {
+            if !s.drawing { c.skip_draw(); return }
+            let (x, y) = to_image(s, ev)
+            s.shape.x1 = x
+            s.shape.y1 = y
+        },
+        .Up(ev) => {
+            if !s.drawing { return }
+            let (x, y) = to_image(s, ev)
+            s.shape.x1 = x
+            s.shape.y1 = y
+            s.drawing = false
+        },
+        .WordDown(i) => { s.anchor = i; s.cursor = i; s.dragging = true },
+        .WordEnter(i) => if s.dragging { s.cursor = i } else { c.skip_draw() },
+        .WordUp => { s.dragging = false },
+        .Step(by, extend) => {
+            let to = s.cursor.to_i64() + by
+            let last = s.words.len().to_i64() - 1i64
+            s.cursor = std.num.clamp(to, 0i64, std.num.max(last, 0i64)).to_u64()
+            if !extend { s.anchor = s.cursor }
+            c.scroll_into_view(.Select(".cur"))
+        },
+        .LabelSpan => s.spans.push(selection(s)),
+        .Seek(by) => {
+            s.at = std.num.max(s.at + by, 0.0)
+            if s.screen == "video" {
+                s.play = .Stopped
+                show_video(mut s)
+            } else if s.play != .Stopped {
+                start_audio(mut s, mut c)
+            }
+        },
+        .TogglePlay => {
+            if s.screen == "audio" {
+                if s.play == .Stopped { start_audio(mut s, mut c); return }
+                let b = web.AudioBuffer.new()
+                b.stop(1u32, 0.0)
+                c.audio(b.to_vec())
+                s.play = .Stopped
+                return
+            }
+            s.toggles += 1u64
+            if s.play == .Stopped {
+                s.play = .Starting
+                s.play_from = s.at
+            } else {
+                s.play = .Stopped
+            }
+            show_video(mut s)
+        },
+        .ToggleDouble => { s.double = !s.double },
+        .Swap => {
+            s.swap_due = false
+            s.front = 1u8 - s.front
+            let shown = if s.front == 0u8 { s.srcs.0.clone() } else { s.srcs.1.clone() }
+            if shown != clip_src(s) { show_video(mut s) }
+        },
+        .Go(f) => {
+            if s.play != .Starting { return }
+            let b = web.AudioBuffer.new()
+            b.play(1u32, 1u32, 1.0, 1.0, 0.0, false, (LEAD_MS / 1000.0).to_f32())
+            c.audio(b.to_vec())
+            s.play = .Playing
+            s.play_from = s.at
+            s.play_t0 = f.now_ms + LEAD_MS
+        },
+        .Tick(f) => {
+            if s.play == .Starting {
+                s.play = .Playing
+                s.play_t0 = f.now_ms
+            }
+            s.at = std.num.max(s.play_from + (f.now_ms - s.play_t0) / 1000.0, s.play_from)
+        },
+        .Save => {
+            s.seq += 1u64
+            let e = zap.core.Event {
+                event_id: "${s.seed}-${s.seq}",
+                r#type: "save",
+                item_id: "doc-${s.seq}",
+                annotations: [zap.core.Annotation { kind: "choice", label: "POSITIVE" }],
+            }
+            s.queue.push(std.json.encode(e))
+            send_next(mut s, mut c)
+        },
+        .Retry => send_next(mut s, mut c),
+        .Reply(r) => reply(mut s, move r, mut c),
+    }
+}
+
+pub fn selection(s: State) -> Range {
+    if s.anchor <= s.cursor { Range { lo: s.anchor, hi: s.cursor } } else { Range { lo: s.cursor, hi: s.anchor } }
+}
+
+pub fn listen(s: State, mut sub: web.Subs<Msg>) {
+    let held = web.ShortcutOptions { repeat: true }
+    let shift = web.ShortcutOptions { shift: true, repeat: true }
+    match s.screen {
+        "keys" => {
+            for i in 1..10u64 { sub.shortcut("${i}", .Key("${i}")) }
+            sub.shortcut("j", .Key("j"), held)
+            sub.shortcut("k", .Key("k"), held)
+            sub.shortcut("z", .Key("z"))
+            sub.shortcut("Enter", .Key("E"))
+            sub.shortcut(" ", .Key("_"))
+            sub.shortcut("Tab", .Key("T"))
+            sub.shortcut("Backspace", .Key("B"))
+            sub.shortcut("ArrowRight", .Key(">"), held)
+            sub.shortcut("ArrowRight", .Key("}"), shift)
+            sub.shortcut("?", .Key("?"), shift)
+        },
+        // Declared so the page loads `blood-host.js` before the first drag needs pointer capture.
+        "box" => sub.window_blur(.Key("")),
+        "spans" => {
+            sub.window_blur(.WordUp)
+            sub.shortcut("ArrowRight", .Step(1i64, false), held)
+            sub.shortcut("ArrowLeft", .Step(-1i64, false), held)
+            sub.shortcut("ArrowRight", .Step(1i64, true), shift)
+            sub.shortcut("ArrowLeft", .Step(-1i64, true), shift)
+            sub.shortcut("1", .LabelSpan)
+        },
+        "video" | "audio" => {
+            sub.shortcut("ArrowRight", .Seek(1.0 / 30.0), held)
+            sub.shortcut("ArrowLeft", .Seek(-1.0 / 30.0), held)
+            sub.shortcut("ArrowRight", .Seek(1.0), shift)
+            sub.shortcut("ArrowLeft", .Seek(-1.0), shift)
+            sub.shortcut(" ", .TogglePlay)
+            sub.shortcut("d", .ToggleDouble)
+            sub.frame("go") { f => .Go(f) }
+            if s.play == .Playing || (s.screen == "video" && s.play == .Starting) {
+                sub.animation_frame { f => .Tick(f) }
+            }
+            if s.swap_due { sub.after("swap", std.time.millis(400), .Swap) }
+            sub.responses { _id, move r => .Reply(move r) }
+        },
+        "save" => {
+            sub.shortcut("Enter", .Save, held)
+            sub.responses { _id, move r => .Reply(move r) }
+            if s.failed { sub.after("retry", std.time.millis(500), .Retry) }
+        },
+        _ => {},
     }
 }
 
 pub fn app() -> web.App<State, Msg, Props> {
-    web.App.from("zaplabel", init, draw, on)
+    web.App.from("zaplabel", init, draw, on).listen(listen).on_mount(on_mount)
 }

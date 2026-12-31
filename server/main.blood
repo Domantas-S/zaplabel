@@ -8,6 +8,8 @@ pub struct Args {
     pub port: u16
     @cli.Command(long: "root", help: "Folder holding public/ and target/", default: ".")
     pub root: str
+    @cli.Command(long: "data", help: "Dataset folder; labels.jsonl is written here", default: "target/risk")
+    pub data: str
     @cli.Command(long: "wasm", help: "WebAssembly file", default: "")
     pub wasm: str
     @cli.Command(long: "port-file", help: "Write the bound port to this file", default: "")
@@ -23,28 +25,52 @@ pub struct Args {
 pub struct Config {
     pub wasm: str
     pub public_dir: str
+    pub data_dir: str
     pub dev: bool
 }
 
 pub service AppConfig {
     fn wasm() -> str
     fn public_dir() -> str
+    fn data_dir() -> str
     fn dev() -> bool
 }
 
 pub layer AppConfig.Live(config: Config): AppConfig {
     fn wasm() -> str { config.wasm.clone() }
     fn public_dir() -> str { config.public_dir.clone() }
+    fn data_dir() -> str { config.data_dir.clone() }
     fn dev() -> bool { config.dev }
 }
 
 priv const R_HOME: u32 = 1u32
 priv const R_ASSET: u32 = 2u32
 priv const R_HEALTH: u32 = 3u32
+priv const R_RISK: u32 = 4u32
+priv const R_MEDIA: u32 = 5u32
+priv const R_SLICE: u32 = 6u32
+priv const R_EVENTS: u32 = 7u32
 
-priv fn home(req: http.Request) -> http.Response needs { AppConfig } {
+/// The framework's policy has no `media-src`, so it blocks audio and video.
+priv const CSP: str = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+
+/// 5,000 words with accents, emoji and right-to-left text mixed in.
+priv fn sample_text() -> str {
+    let some = ["the", "quick", "Zoë", "brown", "👩‍👩‍👧", "fox", "jumps", "שלום", "over", "naïve", "dogs", "مرحبا"]
+    let out = ""
+    for i in 0..5000u64 {
+        if i > 0u64 { out.push(" ") }
+        out.push(some[i % some.len()])
+    }
+    out
+}
+
+priv fn page(req: http.Request, screen: str) -> http.Response needs { AppConfig, Labels } {
     let dev = AppConfig.dev()
-    let more: Vec<web.Head.Tag> = [web.Head.Tag.script(web.runtime.boot_url("/assets", !dev), true)]
+    let more: Vec<web.Head.Tag> = [
+        web.Head.Tag.script("/assets/blood-audio.min.js", true),
+        web.Head.Tag.script(web.runtime.boot_url("/assets", !dev), true),
+    ]
     if dev { more.push(web.Head.Tag.script("/__bw_dev/blood-dev.js", true)) }
     let head = web.Head {
         title: "Zaplabel",
@@ -52,30 +78,47 @@ priv fn home(req: http.Request) -> http.Response needs { AppConfig } {
         preload: "/assets/app.wasm",
         more: move more,
     }
-    web.http.page(head, .Island, web.http.accepts_gzip(req)) { v =>
-        v.mount(zap.ui.app().with(zap.ui.Props {}), src: "/assets/app.wasm")
+    let props = zap.ui.Props {
+        screen: screen.clone(),
+        text: if screen == "spans" { sample_text() } else { "" },
+        image_w: 1600u32,
+        image_h: 1200u32,
+        saved: Labels.count(),
     }
+    let resp = web.http.page(head, .Island, web.http.accepts_gzip(req)) { v =>
+        v.mount(zap.ui.app().with(props.clone()), src: "/assets/app.wasm")
+    }
+    resp.with_header("Content-Security-Policy", CSP)
 }
 
 priv fn asset(req: http.Request, name: str) -> http.Response needs { std.sys.Fs, AppConfig } {
     match name {
         "app.wasm" => web.http.serve_file_request(req, AppConfig.wasm(), true),
+        "blood-audio.min.js" => web.http.serve_file_request(req, "${AppConfig.public_dir()}/vendor/${name}", true),
         "app.css" => web.http.serve_file_request(req, "${AppConfig.public_dir()}/app.css", true),
         _ => web.http.serve_runtime(req, name) ?? http.Response.status(404u16),
     }
 }
 
-pub layer Site: http.App needs { AppConfig, std.sys.Fs } {
+pub layer Site: http.App needs { AppConfig, Labels, std.sys.Fs, std.sys.Stdio } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", R_HOME)?
         b.add(.Get, "/assets/{name}", R_ASSET)?
         b.add(.Get, "/__health", R_HEALTH)?
+        b.add(.Get, "/risk/{screen}", R_RISK)?
+        b.add(.Get, "/media/{name}", R_MEDIA)?
+        b.add(.Get, "/slice/{name}", R_SLICE)?
+        b.add(.Post, "/api/events", R_EVENTS)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
         if http.unmatched_response(req) is .Some(r) { return move r }
         match req.route_id() {
-            R_HOME => home(req),
+            R_HOME => page(req, "keys"),
+            R_RISK => page(req, req.param(0u64) ?? "keys"),
+            R_MEDIA => media(req, req.param(0u64) ?? ""),
+            R_SLICE => wav_slice(req, req.param(0u64) ?? ""),
+            R_EVENTS => post_event(req),
             R_ASSET => asset(req, req.param(0u64) ?? ""),
             R_HEALTH => http.Response.ok("ok"),
             _ => http.Response.status(404u16),
@@ -90,10 +133,13 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
         let config = Config {
             wasm: if args.wasm.is_empty() { "${args.root}/target/app.wasm" } else { args.wasm.clone() },
             public_dir: "${args.root}/public",
+            data_dir: args.data.clone(),
             dev: args.dev,
         }
+        let labels = Shared.new_mutex(load_labels("${args.data}/labels.jsonl")?)
+        defer labels.release_mutex()
         provide {
-            AppConfig.Live(config), Site, http.Exchange.FromApp,
+            AppConfig.Live(config), Labels.File(labels), Site, http.Exchange.FromApp,
             http.SseHub.Memory(.{}), http.Ticker.None, http.WorkerLane.None, http.PipeLane.None,
         } {
             let (srv, handle) = http.BoundServer.bind(.{ addr: http.LOOPBACK, port: args.port })?

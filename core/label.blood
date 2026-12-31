@@ -1,4 +1,64 @@
-/// Label data types. Empty until step 1.
+/// Label events and the state rebuilt from `labels.jsonl`. Pure: no files, no UI.
 namespace zap.core
 
-pub const VERSION: str = "0.0.1"
+/// One mark on an item. Unused fields keep their defaults and are left out of the JSON.
+@derive(Eq, Show, std.Json)
+pub struct Annotation {
+    pub kind: str
+    pub label: str
+    @std.Json(omit_empty)
+    pub start: Option<f64> = .None
+    @std.Json(omit_empty)
+    pub end: Option<f64> = .None
+    @std.Json(omit_empty)
+    pub quote: Option<str> = .None
+}
+
+/// One line of `labels.jsonl`.
+@derive(Eq, Show, std.Json)
+pub struct Event {
+    pub event_id: str
+    pub r#type: str
+    pub item_id: str
+    pub time: str = ""
+    pub annotations: Vec<Annotation> = []
+}
+
+/// What a `labels.jsonl` file holds.
+pub struct Log {
+    pub events: Vec<Event> = []
+    pub ids: Set<str> = Set.new()
+    /// Lines that could not be read, as 1-based line numbers. Reported, never deleted.
+    pub bad_lines: Vec<u64> = []
+    /// The file does not end in a newline, so the next append must start with one.
+    pub torn: bool = false
+}
+
+/// Adds `e` unless its ID is already there. Returns whether it was new.
+pub fn Log.add(mut log: Log, move e: Event) -> bool {
+    if !log.ids.insert(e.event_id.clone()) { return false }
+    log.events.push(move e)
+    true
+}
+
+/// Rebuilds the log from the file's bytes. A line cut short by a crash is skipped and reported.
+pub fn Log.parse(bytes: [u8]) -> Log {
+    let log = Log {}
+    let at: u64 = 0u64
+    let line_no: u64 = 0u64
+    while at < bytes.len() {
+        let end = at
+        while end < bytes.len() && bytes[end] != '\n' { end += 1u64 }
+        line_no += 1u64
+        if end > at {
+            let parsed: Option<Event> = try { std.json.decode_bytes<Event>(bytes[at..end])? }
+            match move parsed {
+                .Some(e) => { let _ = log.add(move e) },
+                .None => log.bad_lines.push(line_no),
+            }
+        }
+        log.torn = end == bytes.len()
+        at = end + 1u64
+    }
+    log
+}

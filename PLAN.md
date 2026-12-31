@@ -7,7 +7,7 @@ Update this file whenever a decision changes, so new sessions start with the rig
 ## Status
 
 - [x] 0. Repo and Blood setup
-- [ ] 1. Risk test
+- [x] 1. Risk test (video time needs a decision, see below)
 - [ ] 2. Design
 - [ ] 3. Classification (text and image)
 - [ ] 4. Text spans
@@ -180,18 +180,33 @@ Prove the risky parts with throwaway-quality code before building anything else.
 
 **Expected to work, from reading the source:**
 
-- [ ] Hotkeys through `Subs.shortcut`, including held keys and keys pressed very quickly.
-- [ ] Drawing a box on an image with pointer events and pointer capture.
-- [ ] Seeking in a large video with the browser's own controls. `serve_file` in the `http` package supports byte ranges.
-- [ ] A label is appended to `labels.jsonl`, flushed to disk before the server confirms it, and still there after the server is killed and restarted.
+- [x] Hotkeys through `Subs.shortcut`, including held keys and keys pressed very quickly.
+- [x] Drawing a box on an image with pointer events and pointer capture.
+- [x] Seeking in a large video with the browser's own controls. `serve_file` in the `http` package supports byte ranges.
+- [x] A label is appended to `labels.jsonl`, flushed to disk before the server confirms it, and still there after the server is killed and restarted.
 
 **Uncertain, because `blood-web` has no API for it:**
 
-- [ ] **Text spans.** It cannot read the browser's text selection. Render each word as its own element, and select words with the arrow keys or by dragging across them. Test with a 5,000-word document.
+- [x] **Text spans.** It cannot read the browser's text selection. Render each word as its own element, and select words with the arrow keys or by dragging across them. Test with a 5,000-word document.
 - [ ] **Video time.** It cannot play, pause, seek or read the current time of a video. Try keeping the time in Blood and setting the video's address to `clip.mp4#t=12.5` to show that moment. Check how accurate and smooth it is.
-- [ ] **Audio time.** Try having the server send a short WAV slice from the chosen start, playing it through `AudioBuffer`, and working out the position from the clock.
+- [x] **Audio time.** Try having the server send a short WAV slice from the chosen start, playing it through `AudioBuffer`, and working out the position from the clock.
 
-Then stop and report. If video or audio timing does not work:
+**Results** (Chromium in a 2-core Codespace, software video decoding, 45 MB VP8 clip):
+
+| Part | Result |
+|---|---|
+| Hotkeys | Work. 300 keys sent with no gap arrived in order. |
+| Boxes | Work. Exact to the pixel, also when the drag ends outside the image. |
+| Large video | Works, but not with `http.serve_file`: it refuses ranges over 16 MB, and browsers ask for `bytes=0-`. `server/media.blood` answers with at most 2 MB. The framework's security header also blocks media, so we send our own. |
+| Saving | Works. No confirmed label was lost in 5 rounds of `kill -9`. A half-written last line is skipped, reported and left in place. |
+| Text spans | Work with 5,000 words. Key to painted: 21 ms at p95, or 30 ms while extending a 2,000-word selection. Needs `View.memo` per paragraph. |
+| Audio time | Works. Playback starts on the exact sample. The position on screen was within 42 ms of what was played, plus the sound device's own delay, which we cannot read. |
+| Video, paused | Right frame every time. About 0.3 s per step, close to the browser's own seeking here. The picture blanks during each step unless two videos are swapped, and then a step takes 0.4 s. Holding a key does not scrub smoothly. |
+| Video, playing | The time on screen runs 0.1 to 0.4 s ahead of the picture, because we cannot tell when playback really starts. Pausing jumps to the time on screen, so marks are only safe while paused. |
+
+Not tested: Firefox, Safari, touch, MP4 files, hardware video decoding.
+
+If video or audio timing does not work:
 
 1. Whole-clip labels still work with the browser's own controls. Build those.
 2. Ask the user to choose: leave out time segments for now, or allow one small JavaScript file for media control. Do not add it without asking.

@@ -1,0 +1,86 @@
+/// Serves dataset files, with byte ranges, and short WAV slices.
+namespace zap.server
+
+/// The longest reply to a range request. `http.serve_file` refuses ranges over 16 MB, and browsers
+/// open a video with `Range: bytes=0-`. A shorter 206 is valid, and the browser asks for the rest.
+priv const MAX_RANGE: u64 = 2_097_152u64
+
+pub fn media(req: http.Request, name: str) -> http.Response needs { std.sys.Fs, AppConfig } {
+    let root = std.path.OsPath.from_str(AppConfig.data_dir())
+    match http.open_static_file(root, name, req) {
+        .Reply(r) => r,
+        .File { head, file, offset, len } => {
+            if head.is_head || head.range is .None || len <= MAX_RANGE {
+                return http.StaticReply.into_response(.File { head, file: move file, offset, len }, 67_108_864u64)
+            }
+            let got: Option<Vec<u8>> = try { std.sys.Fs.read_exact_at(file, offset, MAX_RANGE)? }
+            std.sys.Fs.close_quiet(move file)
+            let .Some(bytes) = move got else { return http.Response.status(500u16) }
+            http.Response.bytes(206u16, move bytes)
+                .with_content_type(head.content_type)
+                .with_header("Content-Range", "bytes ${offset}-${offset + MAX_RANGE - 1u64}/${head.total_len}")
+                .with_header("Accept-Ranges", "bytes")
+                .with_header("ETag", head.etag)
+        },
+    }
+}
+
+/// `/slice/{name}?start=MS&len=MS`: a WAV file holding just that part of a 16-bit PCM WAV.
+/// Assumes the plain 44-byte or ffmpeg 78-byte header; the real version must walk the chunks.
+pub fn wav_slice(req: http.Request, name: str) -> http.Response needs { std.sys.Fs, AppConfig } {
+    if !web.http.is_safe_asset_name(name) { return http.Response.status(404u16) }
+    let q = std.text.from_utf8_lossy(req.query())
+    let start_ms = std.num.parse_u64(web.query(q, "start") ?? "0") ?? 0u64
+    let len_ms = std.num.min(std.num.parse_u64(web.query(q, "len") ?? "5000") ?? 5000u64, 60_000u64)
+    let out: Option<Vec<u8>> = try { read_slice("${AppConfig.data_dir()}/${name}", start_ms, len_ms)? }
+    match move out {
+        .Some(b) => http.Response.bytes(200u16, move b).with_content_type("audio/wav"),
+        .None => http.Response.status(404u16),
+    }
+}
+
+priv fn le(b: [u8], at: u64, n: u64) -> u64 {
+    let v: u64 = 0u64
+    let i = n
+    while i > 0u64 {
+        i -= 1u64
+        v = v * 256u64 + b[at + i].to_u64()
+    }
+    v
+}
+
+priv fn read_slice(path: str, start_ms: u64, len_ms: u64) -> Vec<u8>
+    needs { std.sys.Fs } fails { std.sys.IoError, NotFound }
+{
+    let fd = std.sys.Fs.open(path, .Read)?
+    let r: Result<Vec<u8>, std.sys.IoError> = try {
+        let size = std.sys.Fs.size(fd)?
+        let head = std.sys.Fs.read_exact_at(fd, 0u64, std.num.min(size, 256u64))?
+        let data_at: u64 = for i in 0..(head.len().saturating_sub(8u64)) {
+            if head[i] == 'd' && head[i + 1u64] == 'a' && head[i + 2u64] == 't' && head[i + 3u64] == 'a' { break i + 8u64 }
+        } else { 0u64 }
+        if data_at < 44u64 {
+            []
+        } else {
+            let rate = le(head, 24u64, 4u64)
+            let frame = le(head, 32u64, 2u64)
+            let from = std.num.min(data_at + start_ms * rate / 1000u64 * frame, size)
+            let n = std.num.min(len_ms * rate / 1000u64 * frame, size - from)
+            let out = std.bytes.Bytes.with_capacity(44u64 + n)
+            out.push_str("RIFF")
+            out.push_u32_le((36u64 + n).to_u32())
+            out.push_str("WAVEfmt ")
+            out.push_u32_le(16u32)
+            out.push_bytes(head[20u64..36u64])
+            out.push_str("data")
+            out.push_u32_le(n.to_u32())
+            out.push_bytes(std.sys.Fs.read_exact_at(fd, from, n)?)
+            std.bytes.Bytes.into_vec(move out)
+        }
+    }
+    std.sys.Fs.close_quiet(move fd)
+    match move r {
+        .Ok(b) => if b.is_empty() { fail NotFound {} } else { b },
+        .Err(e) => fail e,
+    }
+}

@@ -1,0 +1,40 @@
+namespace zap.core
+
+priv fn event(id: str) -> Event { Event { event_id: id.clone(), r#type: "save", item_id: "doc-1" } }
+
+priv fn line(id: str) -> str { "${std.json.encode(event(id))}\n" }
+
+test "log survives a last line cut short by a crash" {
+    let whole = "${line("a")}${line("b")}"
+    let cut = "${whole}{\"event_id\":\"c\",\"ty"
+    let log = Log.parse(std.bytes.of_str(cut))
+    assert log.events.len() == 2u64
+    assert log.bad_lines == [3u64]
+    assert log.torn
+    assert !Log.parse(std.bytes.of_str(whole)).torn
+}
+
+test "log ignores a repeated event" {
+    let log = Log.parse(std.bytes.of_str("${line("a")}${line("a")}"))
+    assert log.events.len() == 1u64
+    assert !log.add(event("a"))
+    assert log.add(event("b"))
+}
+
+test "word offsets are code points" {
+    // Python: len("Zoë") == 3, and the family emoji is 5 code points.
+    let text = "Zoë met 👩‍👩‍👧 in  Åre"
+    let w = split_words(text)
+    assert w.len() == 5u64
+    assert w[0] == Word { start: 0u64, end: 3u64, text: "Zoë" }
+    assert w[2].start == 8u64 && w[2].end == 13u64
+    assert w[4] == Word { start: 18u64, end: 21u64, text: "Åre" }
+    for i in 0..w.len() { assert slice(text, w[i].start, w[i].end) == w[i].text }
+}
+
+test "right-to-left offsets follow the stored order" {
+    let text = "שלום עולם مرحبا"
+    let w = split_words(text)
+    assert w[1].start == 5u64 && w[1].end == 9u64
+    assert slice(text, 10u64, 15u64) == "مرحبا"
+}

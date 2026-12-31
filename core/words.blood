@@ -1,0 +1,48 @@
+/// Splits text into words and converts byte offsets to code points. This is the only place that
+/// converts offsets.
+namespace zap.core
+
+/// A word and the offsets it covers, in Unicode code points. `end` is exclusive.
+@derive(Eq, Show)
+pub struct Word {
+    pub start: u64
+    pub end: u64
+    pub text: str
+}
+
+priv fn is_space(c: u32) -> bool { c == 32u32 || (c >= 9u32 && c <= 13u32) || c == 160u32 || c == 0x3000u32 }
+
+/// Splits on white space.
+pub fn split_words(text: str) -> Vec<Word> {
+    let out: Vec<Word> = []
+    let at: u64 = 0u64
+    let cp: u64 = 0u64
+    let from_byte: u64 = 0u64
+    let from_cp: u64 = 0u64
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        let c: u32 = d.c
+        if is_space(c) {
+            if at > from_byte { out.push(Word { start: from_cp, end: cp, text: text[from_byte..at].clone() }) }
+            from_byte = at + d.len
+            from_cp = cp + 1u64
+        }
+        at += d.len
+        cp += 1u64
+    }
+    if at > from_byte { out.push(Word { start: from_cp, end: cp, text: text[from_byte..at].clone() }) }
+    out
+}
+
+/// The text between two code point offsets.
+pub fn slice(text: str, start: u64, end: u64) -> str {
+    let at: u64 = 0u64
+    let cp: u64 = 0u64
+    let from: u64 = text.len()
+    while at < text.len() && cp < end {
+        if cp == start { from = at }
+        at += std.text.decode_char(text, at).len
+        cp += 1u64
+    }
+    if from > at { "" } else { text[from..at].clone() }
+}
