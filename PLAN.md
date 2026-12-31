@@ -8,7 +8,7 @@ Update this file whenever a decision changes, so new sessions start with the rig
 
 - [x] 0. Repo and Blood setup
 - [x] 1. Risk test
-- [ ] 2. Design
+- [x] 2. Design
 - [ ] 3. Classification (text and image)
 - [ ] 4. Text spans
 - [ ] 5. Image regions
@@ -120,7 +120,14 @@ Rules:
 | `Space` | Play or pause media |
 | `Tab` | Cycle through regions or spans |
 | `Backspace` | Delete the selected region or span |
+| `+` / `-` | Zoom in / out |
+| `S` | Change playback speed |
+| `L` | Loop on or off |
+| `R` | Try again after an error |
+| `Esc` | Stop typing, or close the overlay |
 | `?` | Show all hotkeys |
+
+For audio and video, a label key starts a segment and the same key ends it. On the finished screen, `1` reviews flagged items and `2` goes to skipped ones.
 
 Single-key hotkeys are off while a text field has focus. Users can remap keys in the project config.
 
@@ -213,6 +220,10 @@ Not tested: Firefox, Safari, touch, MP4 files, hardware video decoding.
 Use `/design` for: classification, text spans, image regions, the audio/video timeline, and the hotkey overlay. Include loading, unsaved, error and finished states.
 
 Keep one layout for every task: item in the centre, labels with their keys in a fixed rail, progress at the top. Record the approved colours, type and spacing in `CLAUDE.md`.
+
+**Result:** approved by the user. The screens are at [Zaplabel labelling screens](https://claude.ai/artifact/6Hgmxi5wZ5fyy5MjN8LESZ), in light and dark, and the values are in `CLAUDE.md`.
+
+Not drawn: the character mode for text spans (step 4), and polygons and keypoints (step 5).
 
 ### 3. Classification
 

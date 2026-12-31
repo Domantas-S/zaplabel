@@ -47,4 +47,29 @@ Read `PLAN.md` before starting work. It holds the decisions, data format and cur
 
 ## Design
 
-Fill in after step 2: colours, type, spacing.
+Approved in step 2: [Zaplabel labelling screens](https://claude.ai/artifact/6Hgmxi5wZ5fyy5MjN8LESZ) (private to the project owner). Follow the system light or dark setting.
+
+**Layout.** Same for every task: progress strip across the top, item in the centre, labels with their keys in a rail on the right (264 px, 1 px left border). The item must not move when a message appears or a status changes.
+
+| Colour | Light | Dark | Use |
+|---|---|---|---|
+| ground | `#EEF0F0` | `#131516` | page |
+| surface | `#FFFFFF` | `#1D2022` | chosen label, keycaps, dialogs |
+| ink | `#16191A` | `#ECEFEF` | text, outline of the chosen label |
+| muted | `#555C5F` | `#A0A8AB` | secondary text |
+| line | `#D2D7D8` | `#34393C` | borders |
+| cell | `#C3C9CB` | `#454C50` | items still to do, lower edge of keycaps |
+| key | `#FFC61A` | `#FFC61A` | active key, text selection, box handles, playhead, flagged; text on it is `#16191A` |
+| bad | `#B3261E` on `#FBE4E1` | `#FF9A8C` on `#43201C` | errors and unsaved labels |
+| blue | `#2F62C9` / `#D3E1FF` | `#8DB2FF` / `#22396A` | label colour: line / fill |
+| orange | `#A85200` / `#FFDFC2` | `#FFB273` / `#5A3512` | label colour: line / fill |
+| teal | `#0B6F66` / `#C6ECE6` | `#6FD6C9` / `#114843` | label colour: line / fill |
+| plum | `#7D3A93` / `#ECD6F3` | `#DCA6EE` / `#4C2A59` | label colour: line / fill |
+
+- Keep yellow for the uses above, never as a label colour. Boxes on pictures use the light line colours in both themes, with a white outer edge.
+- Never rely on colour alone: every span, box and segment also shows or is listed with its label name.
+- **Type:** IBM Plex Sans, plus IBM Plex Sans Arabic. IBM Plex Mono for keys, times, counts, coordinates and file names. Serve the fonts from `public/`, never from Google, so the tool works offline.
+- **Sizes:** 30/1.5 text to classify, 23/2.15 text with spans, 20 transcript, 16 labels, 14 everything else, 13 rail headings, 12 small keycaps. Weights 400, 500, 600.
+- **Spacing:** steps of 4 px. 24 px page edge, 16 px rail edge, 8 px between rail rows. Label rows 48 px high, other targets at least 44 px.
+- **Corners:** 10 px buttons and label rows, 6 px keycaps and segments, 4 px pictures, 14 px dialogs.
+- **Progress strip:** one cell per item. Current is tall ink, done is muted, to do is a low cell, flagged is yellow with an ink edge, skipped is hollow, unsaved is red.
