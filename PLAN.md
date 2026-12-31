@@ -7,7 +7,7 @@ Update this file whenever a decision changes, so new sessions start with the rig
 ## Status
 
 - [x] 0. Repo and Blood setup
-- [x] 1. Risk test (video time needs a decision, see below)
+- [x] 1. Risk test
 - [ ] 2. Design
 - [ ] 3. Classification (text and image)
 - [ ] 4. Text spans
@@ -24,7 +24,7 @@ Pinned versions: Blood `0.0.29`, `blood-web` commit `cbeb26ddccb50a23d7de113132f
 |---|---|---|
 | Language | Blood for everything: server, UI, import, export, tests | The point of the project |
 | Labelling UI | Runs in the browser, written in Blood with `blood-web` and compiled to WebAssembly | The browser still decodes images and plays media for us |
-| JavaScript | We write none. `blood-web` ships its own small runtime, which is fine | A browser needs some JavaScript to load WebAssembly |
+| JavaScript | We write one small file, for video control only: play, pause, seek and read the current time. `blood-web` also ships its own small runtime, which is fine | `blood-web` cannot control or read a video, so marks made during playback were 0.1 to 0.4 s off in the risk test |
 | Label storage | Append-only `labels.jsonl` | Simple undo, readable without our code, survives a Blood bug |
 | Deployment | Local tool bound to `127.0.0.1` | Data stays private, no network delay |
 | Users in v1 | One annotator, no login | Keeps the first version small |
@@ -206,10 +206,7 @@ Prove the risky parts with throwaway-quality code before building anything else.
 
 Not tested: Firefox, Safari, touch, MP4 files, hardware video decoding.
 
-If video or audio timing does not work:
-
-1. Whole-clip labels still work with the browser's own controls. Build those.
-2. Ask the user to choose: leave out time segments for now, or allow one small JavaScript file for media control. Do not add it without asking.
+**Decision:** the user allowed one small JavaScript file for video control. Write it in step 6. Audio stays in Blood.
 
 ### 2. Design
 
@@ -237,7 +234,7 @@ Boxes first: draw, move, resize, nudge with arrow keys, zoom and pan. Then polyg
 
 ### 6. Audio and video segments
 
-Whole-clip labels and transcription first. Then, if the risk test passed: a waveform or timeline, marking start and end by keyboard, playback speed, and looping a segment.
+Whole-clip labels and transcription first. Then add the JavaScript file for video control and check that marks made during playback are accurate. Then: a waveform or timeline, marking start and end by keyboard, playback speed, and looping a segment.
 
 ### 7. Export and model suggestions
 
