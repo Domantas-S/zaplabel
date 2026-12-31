@@ -18,6 +18,7 @@ Read `PLAN.md` before starting work. It holds the decisions, data format and cur
 
 - Do not write JavaScript or TypeScript, including inline scripts, test scripts and build scripts. Do not add npm, Bun or Vite.
 - CSS is fine. So is the JavaScript runtime that `blood-web` ships, but do not edit it.
+- One exception, approved by the user: a single small JavaScript file for video control (play, pause, seek, read the current time), written in step 6. Nothing else goes in it.
 - If something seems impossible without JavaScript, stop and ask. Do not add it yourself.
 
 ## blood-web
