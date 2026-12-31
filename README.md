@@ -3,13 +3,14 @@
 A fast, keyboard-driven tool for labelling text, images, audio and video. It runs on your own computer, and your data stays there.
 
 > [!WARNING]
-> Zaplabel is at an early stage. You can classify text and images, mark parts of a text, and draw boxes on images. Polygons, audio, video and export are not built yet. [PLAN.md](PLAN.md) shows what comes next.
+> Zaplabel is at an early stage. You can label text, images, audio and video. Export, polygons and playback speed are not built yet. [PLAN.md](PLAN.md) shows what comes next.
 
 ## What it does
 
-- Label texts and images with one or several labels, without touching the mouse.
+- Label texts, images, sounds and videos with one or several labels, without touching the mouse.
 - Mark names, places or anything else inside a text, in any script.
 - Draw boxes on images, and zoom in to place them to the pixel.
+- Mark when something happens in a sound or video, while it plays, and type what is said.
 - Show the next item at once, and save in the background.
 - Keep every label in `labels.jsonl`, a plain text file that is only ever added to.
 - Pick up where you left off. If saving fails, your labels are kept and sent later.
@@ -43,6 +44,15 @@ fixtures/make-pictures.sh target/boxes 1600:1200 boxes
 ./target/zaplabel --data target/boxes
 ```
 
+To try sounds and videos, make some samples. `Space` plays, a number starts a segment, and the same number ends it. `T` lets you type what is said, and `Esc` goes back to the hotkeys.
+
+```sh
+fixtures/make-clips.sh target/clips
+./target/zaplabel --data target/clips
+```
+
+Two of these six samples are broken on purpose.
+
 Zaplabel only accepts connections from your own computer. Don't put it on the internet: Blood is pre-alpha, and there is no login.
 
 ## Label your own data
@@ -62,23 +72,26 @@ Put a `zaplabel.json` in the folder with your files:
 | Setting | Meaning |
 |---|---|
 | `labels` | The labels. Keys are `1` to `9` unless you give one. |
-| `task` | Leave it out to label whole items. Use `"spans"` to mark parts of a text, or `"boxes"` to draw boxes on images. |
+| `task` | Leave it out to label whole items. Use `"spans"` to mark parts of a text, `"boxes"` to draw boxes on images, or `"segments"` to mark stretches of a sound or video. |
+| `transcribe` | `true` to type what is said in each segment, or in the whole clip |
 | `multi` | `true` if an item can have several labels |
 | `question` | Heading above the labels |
-| `items` | A JSONL or CSV file listing the items. Leave it out to label every image and `.txt` file in the folder. |
-| `keys` | Other hotkeys: `accept`, `next`, `previous`, `undo`, `skip`, `flag`, `retry`, `next_mark`, `delete`, `characters`, `new_box`, `zoom_in`, `zoom_out`, `help`, `close` |
+| `items` | A JSONL or CSV file listing the items. Leave it out to label every image, sound, video and `.txt` file in the folder. |
+| `keys` | Other hotkeys: `accept`, `next`, `previous`, `undo`, `skip`, `flag`, `retry`, `next_mark`, `delete`, `characters`, `new_box`, `zoom_in`, `zoom_out`, `play`, `loops`, `write`, `set_start`, `set_end`, `help`, `close` |
 
-Each row of an `items` file has an `id`, and either a `text` or an `image` path inside the folder:
+Each row of an `items` file has an `id`, and a `text`, or the path of an `image`, `audio` or `video` file inside the folder:
 
 ```json
 {"id": "msg-001", "text": "Where is my parcel?"}
 ```
 
-Then run `./target/zaplabel --data path/to/folder`. Your labels are written to `labels.jsonl` in the same folder. `start` and `end` of a mark count Unicode code points, so in Python `text[start:end]` gives the marked text. Boxes are in pixels of the original image, from its top left corner.
+Then run `./target/zaplabel --data path/to/folder`. Your labels are written to `labels.jsonl` in the same folder. `start` and `end` of a mark count Unicode code points, so in Python `text[start:end]` gives the marked text. Boxes are in pixels of the original image, from its top left corner. Segments are in seconds from the start.
+
+Your browser plays the files, so it has to know the format. MP4 (H.264), WebM, MP3 and WAV work in Chrome. Only WAV files get a waveform.
 
 ## Development
 
-Zaplabel is written in Blood, including the browser UI, which compiles to WebAssembly.
+Zaplabel is written in Blood, including the browser UI, which compiles to WebAssembly. The one exception is `public/video.js`, a small file that plays, pauses and seeks.
 
 | Folder | Contents |
 |---|---|

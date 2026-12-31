@@ -11,8 +11,8 @@ Update this file whenever a decision changes, so new sessions start with the rig
 - [x] 2. Design
 - [x] 3. Classification (text and image)
 - [x] 4. Text spans
-- [ ] 5. Image regions (boxes done; polygons and keypoints next)
-- [ ] 6. Audio and video segments
+- [x] 5. Image regions (boxes; polygons and keypoints are postponed)
+- [x] 6. Audio and video segments (playback speed is waiting for an answer)
 - [ ] 7. Export and model suggestions
 - [ ] 8. Release
 
@@ -45,8 +45,8 @@ wasm/                  browser entry point
 server/                HTTP, files, labels.jsonl, import, export
 dev/                   dev server with hot reload
 e2e/                   browser tests, driving Chromium from Blood
-public/                CSS and fonts
-fixtures/              sample datasets, and a script that makes pictures
+public/                CSS, fonts, and the one JavaScript file, for video control
+fixtures/              sample datasets, and scripts that make pictures and clips
 CLAUDE.md
 PLAN.md
 ```
@@ -69,11 +69,13 @@ Browser tests, each with its own server and dataset copy:
 ```sh
 fixtures/make-pictures.sh target/pictures                # once; for pictures, missing and boxes
 fixtures/make-pictures.sh target/photos 4000:3000        # once; for photos
+fixtures/make-clips.sh target/clips                      # once; for clips
+fixtures/make-clips.sh target/clips-whole classify       # once; for whole
 blood build zap.e2e.main -o target/zaplabel-e2e
 target/zaplabel-e2e --test keys --chrome PATH_TO_CHROMIUM
 ```
 
-Tests: `keys`, `offline`, `closed`, `missing`, `spans`, `boxes`, `text`, `pictures`, `photos`. The last three measure speed, so run them one at a time with nothing else running. Build the app first. Screenshots go to `target/e2e/`.
+Tests: `keys`, `offline`, `closed`, `missing`, `spans`, `boxes`, `whole`, `clips`, `text`, `pictures`, `photos`. The last four measure time, so run them one at a time with nothing else running. Build the app first. Screenshots go to `target/e2e/`.
 
 Needs `wasm-ld` on the PATH (Ubuntu: `lld-18`, linked as `wasm-ld`). In a Codespace, Blood may refuse `/tmp/blood-locks-<uid>` because of an inherited ACL. Fix: `sudo apt-get install acl && setfacl -b -k /tmp/blood-locks-$(id -u)`.
 
@@ -99,8 +101,9 @@ A project config lists the primitives in use, their labels, and the hotkey for e
 {"name":"support-messages","items":"items.jsonl","question":"Topic","multi":false,"labels":[{"name":"Billing"},{"name":"Delivery","key":"d"}],"keys":{"skip":"s"}}
 ```
 
-- `task` is `classify` (the default) for labels on the whole item, `spans` for marks in a text, or `boxes` for boxes on pictures.
-- `items` is a JSONL or CSV file with one row per item: `id`, and `text` or `image` (a path inside the folder). Without `items`, every image and `.txt` file in the folder is an item, and its path is its ID.
+- `task` is `classify` (the default) for labels on the whole item, `spans` for marks in a text, `boxes` for boxes on pictures, or `segments` for stretches of a sound or video.
+- `transcribe: true` adds a text field for what is said: for each segment, or for the whole clip with `classify`. With `classify`, `labels` may then be left out.
+- `items` is a JSONL or CSV file with one row per item: `id`, and `text`, `image`, `audio` or `video` (the last three are paths inside the folder). Without `items`, every image, sound, video and `.txt` file in the folder is an item, and its path is its ID.
 - Every item needs a stable ID that does not depend on its position.
 - Label keys are `1` to `9` unless given. `keys` changes the hotkeys for actions. Two uses of one key are refused.
 
@@ -120,6 +123,13 @@ And a box like this. The size of the picture is there to notice a replaced file,
 
 ```json
 {"kind":"box","label":"Bus","x":83,"y":120,"width":420,"height":360,"image_width":1600,"image_height":1200}
+```
+
+A segment, and the words typed for a whole clip. `text` on a segment is there only if something was typed:
+
+```json
+{"kind":"segment","label":"Speaker B","start":10.4,"end":18.9,"text":"We moved here in the spring"}
+{"kind":"text","text":"We moved here in the spring"}
 ```
 
 Rules:
@@ -146,7 +156,7 @@ Rules:
 | `Enter` | Accept and go to next |
 | `J` / `K` | Next / previous item |
 | Arrows | Act inside the item: move the word cursor, nudge a box, step through media |
-| `Shift` + arrows | Extend the text selection, or resize a box |
+| `Shift` + arrows | Extend the text selection, resize a box, or step by 0.04 s |
 | `Z` | Undo |
 | `X` | Skip |
 | `F` | Flag for review |
@@ -156,8 +166,11 @@ Rules:
 | `Backspace` | Delete the selected region or span |
 | `+` / `-` | Zoom in / out |
 | `N` | Add a box in the middle of the view, to draw without a mouse |
-| `S` | Change playback speed |
+| `S` | Change playback speed (not built yet) |
 | `L` | Loop on or off |
+| `T` | Type what is said |
+| `Ctrl` + `Enter` | Play or pause while typing |
+| `I` / `O` | Start / end the chosen segment at the current time |
 | `R` | Try again after an error |
 | `Esc` | Stop typing, or close the overlay |
 | `?` | Show all hotkeys |
@@ -248,7 +261,7 @@ Prove the risky parts with throwaway-quality code before building anything else.
 
 Not tested: Firefox, Safari, touch, MP4 files, hardware video decoding.
 
-**Decision:** the user allowed one small JavaScript file for video control. Write it in step 6. Audio stays in Blood.
+**Decision:** the user allowed one small JavaScript file for video control. Write it in step 6. Step 6 also plays sounds through it, in a `<video>` element.
 
 ### 2. Design
 
@@ -310,6 +323,8 @@ Not tested: touch, Firefox, Safari.
 
 Boxes first: draw, move, resize, nudge with arrow keys, zoom and pan. Then polygons and keypoints.
 
+**Postponed by the user (December 2026):** polygons and keypoints. Drafts of both, not approved, are with the other screens on the design canvas.
+
 **Done when:** coordinates stay correct at every zoom level.
 
 **Result for boxes:** done. The browser test draws around coloured squares whose places are known. Zoomed in to 759%, a box is exact to the pixel. At 100% it is within one screen pixel. It also holds for a photo stored on its side.
@@ -326,6 +341,21 @@ Not tested: touch, Firefox, Safari. There is no zoom with the mouse wheel yet.
 ### 6. Audio and video segments
 
 Whole-clip labels and transcription first. Then add the JavaScript file for video control and check that marks made during playback are accurate. Then: a waveform or timeline, marking start and end by keyboard, playback speed, and looping a segment.
+
+**Result:** done, except playback speed. Everything below was tested by keyboard in headless Chromium on a 2-core Codespace, with VP8, H.264, WAV and MP3 files.
+
+- **Marks made while playing are right to the frame.** The test video shows its own frame number. The number on screen was read just before and just after each key press. In two runs of 8 marks, none was more than 12 ms outside those two, which is less than half a frame at 30 frames a second. The risk test was 0.1 to 0.4 s off.
+- `public/video.js` plays, pauses, seeks and reads the time, and nothing else. The app writes `data-play`, `data-to` and `data-jump` on the `<video>` element. The file answers through a hidden text field, once per frame while playing. An answer from before the last jump is ignored.
+- **Sounds use the same player**, in a `<video>` element, not `AudioBuffer` as in the risk test. That way MP3 and the other formats the browser knows work too, with one kind of playback to maintain.
+- **Playback speed is not built.** It needs one more line in `video.js`, and the user allowed only play, pause, seek and reading the time.
+- The waveform is for WAV files only. The server reads 480 bars for the part on screen. In long files it samples each bar, so a very short sound can be missed. Other sounds get the timeline without a wave.
+- A label key starts a segment and the same key ends it. Several labels can be open at once. `Enter`, `J` and `K` refuse to leave an open segment behind. With a chosen segment, a label key changes its label, and `Esc` unselects it.
+- The mouse can move the time and choose a segment, but not drag its edges. `I` and `O` move them.
+- Typed words are saved after 0.6 s without typing, and before anything else happens. Closing the tab sooner than that loses the last ones.
+- Only the next clip is loaded ahead. Moving on faster than that shows "Loading".
+- A recording without a length in the file, as some browsers make, counts as broken.
+
+Not tested: Firefox, Safari, touch, long or very large files, and how far the sound itself lags behind the time shown.
 
 ### 7. Export and model suggestions
 

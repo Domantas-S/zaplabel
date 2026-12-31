@@ -46,6 +46,8 @@ priv const R_HEALTH: u32 = 3u32
 priv const R_ITEMS: u32 = 4u32
 priv const R_IMAGE: u32 = 5u32
 priv const R_EVENTS: u32 = 6u32
+priv const R_CLIP: u32 = 7u32
+priv const R_PEAKS: u32 = 8u32
 
 /// The framework's policy has no `media-src`, so it blocks audio and video.
 priv const CSP: str = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
@@ -66,6 +68,7 @@ priv fn page(req: http.Request) -> http.Response needs { AppConfig, Labels } {
     let more: Vec<web.Head.Tag> = [web.Head.Tag.script(web.runtime.boot_url("/assets", !dev), true)]
     if dev { more.push(web.Head.Tag.script("/__bw_dev/blood-dev.js", true)) }
     let start = Labels.start()
+    if start.project.clips { more.push(web.Head.Tag.script("/assets/video.js", true)) }
     let title = "${start.project.name} - Zaplabel"
     let head = web.Head {
         title: title,
@@ -85,6 +88,7 @@ priv fn page(req: http.Request) -> http.Response needs { AppConfig, Labels } {
 priv fn asset(req: http.Request, name: str) -> http.Response needs { std.sys.Fs, AppConfig } {
     match name {
         "app.wasm" => web.http.serve_file_request(req, AppConfig.wasm(), true),
+        "video.js" => web.http.serve_file_request(req, "${AppConfig.public_dir()}/video.js", true),
         "app.css" => web.http.serve_file_request(req, "${AppConfig.public_dir()}/app.css", true),
         _ if is_font(name) => web.http.serve_file_request(req, "${AppConfig.public_dir()}/fonts/${name}", true),
         _ => web.http.serve_runtime(req, name) ?? http.Response.status(404u16),
@@ -98,6 +102,8 @@ pub layer Site: http.App needs { AppConfig, Labels, std.sys.Fs, std.sys.Stdio } 
         b.add(.Get, "/__health", R_HEALTH)?
         b.add(.Get, "/api/items", R_ITEMS)?
         b.add(.Get, "/image/{number}", R_IMAGE)?
+        b.add(.Get, "/clip/{number}", R_CLIP)?
+        b.add(.Get, "/api/peaks/{number}", R_PEAKS)?
         b.add(.Post, "/api/events", R_EVENTS)?
     }
 
@@ -107,6 +113,8 @@ pub layer Site: http.App needs { AppConfig, Labels, std.sys.Fs, std.sys.Stdio } 
             R_HOME => page(req),
             R_ITEMS => get_items(req),
             R_IMAGE => image(req, req.param(0u64) ?? ""),
+            R_CLIP => clip(req, req.param(0u64) ?? ""),
+            R_PEAKS => peaks(req, req.param(0u64) ?? ""),
             R_EVENTS => post_event(req),
             R_ASSET => asset(req, req.param(0u64) ?? ""),
             R_HEALTH => http.Response.ok("ok"),

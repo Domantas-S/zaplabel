@@ -1,0 +1,271 @@
+/// Playing a sound or video, and marking stretches of time in it. Times are seconds from the start.
+namespace zap.core
+
+/// A segment that has started but not ended.
+@derive(Eq, Show, std.Json)
+pub struct Opened { pub label: str, pub start: f64 }
+
+/// The clip on screen. The browser plays it; this says what it should do and what it last reported.
+@derive(Eq, Show, std.Json)
+pub struct Clip {
+    /// The item this belongs to.
+    pub at: u64 = 0u64
+    /// The last known time, at most one frame old while playing.
+    pub time: f64 = 0.0
+    /// 0 until the browser knows.
+    pub length: f64 = 0.0
+    pub playing: bool = false
+    /// Repeat the chosen segment, or the whole clip.
+    pub loops: bool = false
+    pub failed: bool = false
+    /// Changes the address, so that the browser asks again.
+    pub tries: u64 = 0u64
+    /// Where to jump. `jumps` counts up, so that jumping to the same place twice works.
+    pub target: f64 = 0.0
+    pub jumps: u64 = 0u64
+    pub opened: Vec<Opened> = []
+    /// The chosen segment, as its place in the item's annotations.
+    pub mark: Option<u64> = .None
+    /// The part shown on the timeline: 1 is all of it, 2 is half, and so on.
+    pub zoom: f64 = 1.0
+    pub from: f64 = 0.0
+}
+
+@derive(Copy, Eq, Show)
+pub struct Stretch { pub start: f64, pub end: f64 }
+
+/// Milliseconds are finer than anyone can hear or see.
+fn to_ms(t: f64) -> f64 { std.f64.round(t * 1000.0) / 1000.0 }
+
+pub fn segment_of(a: Annotation) -> Option<Stretch> {
+    if a.kind != "segment" { return .None }
+    let .Some(start) = a.start else { return .None }
+    let .Some(end) = a.end else { return .None }
+    if start.value < 0.0 || !(end.value > start.value) { return .None }
+    .Some(Stretch { start: start.value, end: end.value })
+}
+
+pub fn Clip.ready(c: Clip) -> bool { c.length > 0.0 && !c.failed }
+
+/// What the browser says: time, length, a word when something happened, and the last jump it made.
+pub fn Clip.report(mut c: Clip, text: str, marks: [Annotation]) {
+    let parts = text.split(" ")
+    if parts.len() < 4u64 || c.failed { return }
+    // From before the last jump, so out of date.
+    if parts[3] != "${c.jumps}" { return }
+    let word = parts[2]
+    if word == "error" || parts[1] == "Infinity" { c.failed = true; c.playing = false; return }
+    let length = std.num.parse_f64(parts[1]) ?? 0.0
+    if length > 0.0 { c.length = length }
+    c.time = std.num.clamp(std.num.parse_f64(parts[0]) ?? c.time, 0.0, std.num.max(c.length, 0.0))
+    let end = c.part(marks).end
+    if c.loops && c.playing && c.length > 0.0 && c.time >= end - (if word == "pause" { 0.1 } else { 0.0 }) {
+        c.playing = true
+        c.jump(c.part(marks).start)
+    } else if word == "play" {
+        c.playing = true
+    } else if word == "pause" {
+        c.playing = false
+    }
+    c.follow()
+}
+
+/// The part that plays when looping: the chosen segment, or everything.
+priv fn Clip.part(c: Clip, marks: [Annotation]) -> Stretch {
+    if c.mark is .Some(i) && i < marks.len() && segment_of(marks[i]) is .Some(s) { return s }
+    Stretch { start: 0.0, end: c.length }
+}
+
+pub fn Clip.jump(mut c: Clip, to: f64) {
+    c.target = to_ms(std.num.clamp(to, 0.0, c.length))
+    c.time = c.target
+    c.jumps += 1u64
+    c.follow()
+}
+
+pub fn Clip.toggle_play(mut c: Clip, marks: [Annotation]) {
+    if !c.ready() { return }
+    c.playing = !c.playing
+    if !c.playing { return }
+    let p = c.part(marks)
+    // Playing from the end starts again. A loop starts inside its segment.
+    if c.time >= c.length - 0.02 || (c.loops && (c.time < p.start || c.time >= p.end)) { c.jump(p.start) }
+}
+
+/// Forgets the segment that was started last. False if there is none.
+pub fn Clip.drop_opened(mut c: Clip) -> bool { 
+    if c.opened.is_empty() { return false }
+    c.opened.truncate(c.opened.len() - 1u64)
+    true
+}
+
+/// Seconds shown on the timeline.
+pub fn Clip.shown(c: Clip) -> f64 { c.length / c.zoom }
+
+/// Moves the timeline so that the current time is on it.
+priv fn Clip.follow(mut c: Clip) {
+    let n = c.shown()
+    if c.time < c.from || c.time > c.from + n { c.from = c.time - n * 0.1 }
+    c.from = std.num.clamp(c.from, 0.0, std.num.max(c.length - n, 0.0))
+}
+
+pub fn Clip.zoom_by(mut c: Clip, closer: bool) {
+    if !c.ready() { return }
+    let to = if closer { c.zoom * 2.0 } else { std.num.max(c.zoom / 2.0, 1.0) }
+    // Two seconds across the screen is close enough.
+    if closer && c.length / to < 2.0 { return }
+    c.zoom = to
+    c.from = c.time - c.shown() / 2.0
+    c.follow()
+}
+
+/// Where `t` is on the timeline, from 0 to 1, and outside that when it is not visible.
+pub fn Clip.place(c: Clip, t: f64) -> f64 { if c.length > 0.0 { (t - c.from) / c.shown() } else { 0.0 } }
+
+/// Seconds between the marks on the ruler, for at most ten of them.
+pub fn Clip.tick(c: Clip) -> f64 {
+    let steps: Vec<f64> = [0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0, 1800.0, 3600.0]
+    for t in steps {
+        if c.shown() / t <= 10.0 { return t }
+    }
+    7200.0
+}
+
+/// `1:02.50`, or `1:02` without `fine`. Hours only when there are any.
+pub fn clock_text(t: f64, fine: bool) -> str {
+    let all = if fine { std.f64.round(t * 100.0).to_u64() } else { (t + 0.0005).to_u64() * 100u64 }
+    let (h, m, s) = (all / 360_000u64, all / 6000u64 % 60u64, all / 100u64 % 60u64)
+    let head = if h > 0u64 { "${h}:${two(m)}" } else { "${m}" }
+    if fine { "${head}:${two(s)}.${two(all % 100u64)}" } else { "${head}:${two(s)}" }
+}
+
+priv fn two(n: u64) -> str { if n < 10u64 { "0${n}" } else { "${n}" } }
+
+pub fn Clip.choose(mut c: Clip, marks: [Annotation], i: u64) {
+    if i >= marks.len() { return }
+    c.mark = .Some(i)
+    if segment_of(marks[i]) is .Some(s) { c.jump(s.start) }
+}
+
+pub fn Clip.next_mark(mut c: Clip, marks: [Annotation], back: bool) {
+    let n = marks.len()
+    if n == 0u64 { return }
+    let to = match c.mark {
+        .Some(i) => if back { (i + n - 1u64) % n } else { (i + 1u64) % n },
+        .None => {
+            let i: u64 = 0u64
+            while i < n {
+                if segment_of(marks[i]) is .Some(s) && s.end > c.time { break }
+                i += 1u64
+            }
+            if back { (i + n - 1u64) % n } else { i % n }
+        },
+    }
+    c.choose(marks, to)
+}
+
+/// The segment at time `t` with this label, for a click on the timeline.
+pub fn segment_at(marks: [Annotation], label: str, t: f64) -> Option<u64> {
+    for i in 0..marks.len() {
+        if marks[i].label == label && segment_of(marks[i]) is .Some(s) && t >= s.start && t <= s.end { return .Some(i) }
+    }
+    .None
+}
+
+/// The segment whose words come next: the one playing now, or the last one before it.
+pub fn segment_to_type(marks: [Annotation], t: f64) -> Option<u64> {
+    let last: Option<u64> = .None
+    for i in 0..marks.len() { if segment_of(marks[i]) is .Some(s) && s.start <= t { last = .Some(i) } }
+    last
+}
+
+pub fn Clip.open_since(c: Clip, label: str) -> Option<f64> {
+    for o in c.opened { if o.label == label { return .Some(o.start) } }
+    .None
+}
+
+/// What a label key did.
+@derive(Eq, Show)
+pub enum Pressed { Started, Saved(Event), TooShort, Nothing }
+
+/// A label key starts a segment, and the same key ends it. With a chosen segment, it changes its label.
+pub fn Session.mark_time(mut s: Session, mut c: Clip, label: u64) -> Pressed {
+    if label >= s.project.labels.len() || !c.ready() { return .Nothing }
+    let name = s.project.labels[label].name.clone()
+    let .Some(l) = s.now() else { return .Nothing }
+    let marks = l.state.annotations.clone()
+    let now = to_ms(c.time)
+    if c.open_since(name) is .Some(start) {
+        if start == now { return .TooShort }
+        c.opened.retain { o => o.label != name }
+        // Going back and pressing the key there works too.
+        let (from, to) = (std.num.min(start, now), std.num.max(start, now))
+        let new = Annotation { kind: "segment", label: name, start: .Some(Place { value: from }), end: .Some(Place { value: to }) }
+        let _ = put_segment(mut marks, move new)
+        return saved_as(s.put_marks(move marks))
+    }
+    if c.mark is .Some(i) && i < marks.len() {
+        marks[i].label = move name
+        return saved_as(s.put_marks(move marks))
+    }
+    c.opened.push(Opened { label: move name, start: now })
+    .Started
+}
+
+priv fn saved_as(move e: Option<Event>) -> Pressed { match move e { .Some(x) => .Saved(move x), .None => .Nothing } }
+
+/// Keeps the segments in the order they start. Returns the new one's place.
+priv fn put_segment(mut marks: Vec<Annotation>, move new: Annotation) -> u64 {
+    let start = (new.start ?? Place { value: 0.0 }).value
+    let out: Vec<Annotation> = []
+    let at: Option<u64> = .None
+    for a in marks {
+        if at is .None && segment_of(a) is .Some(s) && s.start > start { at = .Some(out.len()); out.push(new.clone()) }
+        out.push(a.clone())
+    }
+    let place = at ?? out.len()
+    if at is .None { out.push(move new) }
+    marks = move out
+    place
+}
+
+/// Moves the start or the end of the chosen segment to the current time. None if that leaves nothing.
+pub fn Session.move_edge(mut s: Session, mut c: Clip, end: bool) -> Option<Event> {
+    let .Some(i) = c.mark else { return .None }
+    let .Some(l) = s.now() else { return .None }
+    let marks = l.state.annotations.clone()
+    if i >= marks.len() { return .None }
+    let .Some(old) = segment_of(marks[i]) else { return .None }
+    let now = to_ms(c.time)
+    if end && now <= old.start || !end && now >= old.end { return .None }
+    let new = marks[i].clone()
+    if end { new.end = .Some(Place { value: now }) } else { new.start = .Some(Place { value: now }) }
+    marks = [marks[k].clone() for k in 0..marks.len() if k != i]
+    c.mark = .Some(put_segment(mut marks, move new))
+    s.put_marks(move marks)
+}
+
+/// The words that were typed: of segment `i`, or of the whole clip.
+pub fn words_of(marks: [Annotation], i: Option<u64>) -> str {
+    if i is .Some(k) {
+        if k >= marks.len() { return "" }
+        return marks[k].text.clone() ?? ""
+    }
+    for a in marks { if a.kind == "text" { return a.text.clone() ?? "" } }
+    ""
+}
+
+/// Stores typed words, on segment `i` or on the whole clip.
+pub fn Session.write(mut s: Session, i: Option<u64>, words: str) -> Option<Event> {
+    let .Some(l) = s.now() else { return .None }
+    if words_of(l.state.annotations, i) == words { return .None }
+    let marks = l.state.annotations.clone()
+    let text: Option<str> = if words.is_empty() { .None } else { .Some(words.clone()) }
+    if i is .Some(k) {
+        marks[k].text = move text
+    } else {
+        marks = [a.clone() for a in l.state.annotations if a.kind != "text"]
+        if !words.is_empty() { marks.push(Annotation { kind: "text", label: "", text: move text }) }
+    }
+    s.put_marks(move marks)
+}

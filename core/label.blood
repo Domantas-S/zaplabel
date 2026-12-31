@@ -24,13 +24,18 @@ impl std.Json for Place {
 @derive(Eq, Show, std.Json)
 pub struct Annotation {
     pub kind: str
-    pub label: str
+    @std.Json(omit_empty)
+    pub label: str = ""
+    /// Of a span in code points, or of a segment in seconds.
     @std.Json(omit_empty)
     pub start: Option<Place> = .None
     @std.Json(omit_empty)
     pub end: Option<Place> = .None
     @std.Json(omit_empty)
     pub quote: Option<str> = .None
+    /// Words that were typed for a segment or a whole clip.
+    @std.Json(omit_empty)
+    pub text: Option<str> = .None
     /// A box, in pixels of the picture as it is shown.
     @std.Json(omit_empty)
     pub x: Option<Place> = .None

@@ -1,0 +1,244 @@
+/// Tests with sounds and videos, on the datasets from `fixtures/make-clips.sh`.
+namespace zap.e2e
+
+/// The frame number in a picture of the strip on top of the test video.
+priv fn frame_number(png: Vec<u8>, work: str) -> u64 needs { std.sys.Process, std.sys.Fs } fails { Failed } {
+    std.sys.Fs.write("${work}/strip.png", png) catch { _ => fail Failed { what: "could not write the strip" } }
+    let cmd = std.sys.command("ffmpeg")
+    for a in ["-v", "error", "-y", "-i", "${work}/strip.png", "-vf", "scale=12:1:flags=area,format=gray", "-f", "rawvideo", "${work}/strip.raw"] { std.sys.arg(mut cmd, a) }
+    let _ = std.sys.Process.run(cmd) catch { _ => fail Failed { what: "could not run ffmpeg" } }
+    let raw = std.sys.Fs.read("${work}/strip.raw") catch { _ => fail Failed { what: "no strip" } }
+    expect(raw.len() == 12u64, "the strip has ${raw.len()} blocks")?
+    let n: u64 = 0u64
+    for i in 0..12u64 { if raw[11u64 - i] > 127u8 { n = n * 2u64 + 1u64 } else { n = n * 2u64 } }
+    n
+}
+
+/// The time on screen, in seconds.
+priv fn time_shown(mut t: Tab) -> f64
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    let html = t.html()?
+    let from = (html.find("class=\"time\">") ?? 0u64) + 13u64
+    let text = html[from..html.find_from(" /", from) ?? from].clone()
+    let parts = text.split(":")
+    if parts.len() != 2u64 { fail Failed { what: "the time is \"${text}\"" } }
+    (std.num.parse_f64(parts[0]) ?? 0.0) * 60.0 + (std.num.parse_f64(parts[1]) ?? 0.0)
+}
+
+priv fn times_of(log: zap.core.Log, id: str) -> str {
+    let none = zap.core.Place { value: -1.0 }
+    std.text.join(["${a.label} ${(a.start ?? none).value}-${(a.end ?? none).value}" for a in log.state(id).annotations if a.kind == "segment"], ", ")
+}
+
+fn test_clips(mut t: Tab, s: Server, shots: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio, std.sys.Process, tls.Tls } fails { Failed }
+{
+    let work = "${shots}/run-clips"
+    t.wait("0:00.00 / 0:48.0")?
+    keys(mut t, "ArrowRight", 3u64)?
+    t.wait("0:03.00 /")?
+    t.key("1")?
+    t.wait("0.0 s")?
+    // Nothing can be ended in the moment it starts.
+    t.key("1")?
+    t.wait("before you end this segment")?
+    keys(mut t, "ArrowRight", 2u64)?
+    t.wait("2.0 s")?
+    t.key("1")?
+    t.wait("1 on this item")?
+    wait_saved(mut t)?
+    expect(times_of(read_log(s.data)?, "film") == "Bus 3.0-5.0", "film: ${times_of(read_log(s.data)?, "film")}")?
+
+    // Marks made while playing. The strip shows which frame was on screen just before and just after.
+    let v = t.place("video.now")?
+    // The picture is as high as its box, and centred in it.
+    let wide = v[3] * 16.0 / 9.0
+    expect(wide <= v[2], "the picture is not where the test looks")?
+    let strip: [f64; 4] = [v[0] + (v[2] - wide) / 2.0, v[1] + v[3] * 0.02, wide, v[3] * 0.06]
+    let seen: Vec<(Vec<u8>, Vec<u8>)> = []
+    t.key(" ")?
+    for _i in 0..8u64 {
+        std.time.sleep(std.time.millis(500))
+        let before = t.part(strip)?
+        t.key("2")?
+        let after = t.part(strip)?
+        seen.push((move before, move after))
+    }
+    t.shot("${shots}/clip-playing.png")?
+    t.key(" ")?
+    t.wait("Play</")?
+    wait_saved(mut t)?
+    let marks: Vec<f64> = []
+    for a in read_log(s.data)?.state("film").annotations {
+        if a.label != "Cyclist" { continue }
+        for p in [a.start, a.end] { marks.push((p ?? zap.core.Place { value: -1.0 }).value) }
+    }
+    expect(marks.len() == 8u64, "${marks.len()} of 8 marks were saved")?
+    let worst: f64 = 0.0
+    let widest: f64 = 0.0
+    for i in 0..8u64 {
+        let first = frame_number(seen[i].0, work)?.to_f64() / 30.0
+        let last = (frame_number(seen[i].1, work)? + 1u64).to_f64() / 30.0
+        std.sys.Stdio.eprintln("clips: marked ${std.text.fmt_f64_fixed(marks[i], 3u64)}, on screen from ${std.text.fmt_f64_fixed(first, 3u64)} to ${std.text.fmt_f64_fixed(last, 3u64)}")
+        worst = std.num.max(worst, std.num.max(first - marks[i], marks[i] - last))
+        widest = std.num.max(widest, last - first)
+    }
+    std.sys.Stdio.eprintln("clips: marks are at most ${std.text.fmt_f64_fixed(worst * 1000.0, 0u64)} ms outside what was on screen, checked within ${std.text.fmt_f64_fixed(widest * 1000.0, 0u64)} ms")
+    expect(worst < 0.05, "a mark made while playing is off")?
+    // Paused, the frame is the one for the time shown.
+    keys(mut t, "ArrowRight", 3u64, true)?
+    std.time.sleep(std.time.millis(500))
+    let still = time_shown(mut t)?
+    let frame = frame_number(t.part(strip)?, work)?.to_f64()
+    expect(std.f64.abs(still * 30.0 - frame) <= 1.5, "at ${still} s, the picture is frame ${frame}")?
+
+    // A segment that is still open cannot be left behind.
+    t.key("3")?
+    t.key("Enter")?
+    t.wait("End Crossing first")?
+    t.key("Backspace")?
+    t.key("Escape")?
+    // Moving an edge, and repeating the chosen segment.
+    t.key("Tab")?
+    keys(mut t, "Tab", 5u64)?
+    let guard: u64 = 0u64
+    while !t.html()?.contains("Bus chosen") && guard < 10u64 { t.key("Tab")?; guard += 1u64 }
+    t.wait("0:03.00 /")?
+    t.key("ArrowRight")?
+    t.key("o")?
+    t.wait("0:03 – 0:04")?
+    t.key("l")?
+    t.wait("Loop on")?
+    t.key(" ")?
+    let (low, high, back, was): (f64, f64, u64, f64) = (99.0, 0.0, 0u64, 0.0)
+    for _i in 0..60u64 {
+        let now = time_shown(mut t)?
+        low = std.num.min(low, now)
+        high = std.num.max(high, now)
+        if now < was { back += 1u64 }
+        was = now
+        std.time.sleep(std.time.millis(50))
+    }
+    t.key(" ")?
+    t.key("l")?
+    std.sys.Stdio.eprintln("clips: repeating 3 to 4 s, the time shown was ${low} to ${high}, and went back ${back} times")
+    expect(low >= 3.0 && high < 4.1 && back >= 2u64, "the segment did not repeat")?
+
+    // Typing. Letters are text, not hotkeys.
+    t.key("t")?
+    t.wait("turns the hotkeys back on")?
+    t.type_text("Zoë said: \"mind the 38 bus\" 👋")?
+    t.key("x")?
+    t.shot("${shots}/clip-typing.png")?
+    t.shot("${shots}/clip-typing-dark.png", "dark")?
+    t.key("Escape")?
+    t.wait("types what is said")?
+    wait_saved(mut t)?
+    let film = read_log(s.data)?.state("film")
+    expect(film.status == .Open && film.annotations[0].text == .Some("Zoë said: \"mind the 38 bus\" 👋"), "the words were not saved: ${std.json.encode(film.annotations[0])}")?
+    t.key("?", true)?
+    t.wait("Sound and video")?
+    t.shot("${shots}/clip-keys.png")?
+    t.key("Escape")?
+    t.key("Enter")?
+
+    // A sound, with its waveform.
+    t.wait("0:00.00 / 0:40.00")?
+    t.wait("<path")?
+    t.key("1")?
+    keys(mut t, "ArrowUp", 1u64)?
+    t.key("1")?
+    t.key("2")?
+    keys(mut t, "ArrowRight", 7u64)?
+    t.wait("7.0 s")?
+    t.shot("${shots}/sound.png")?
+    t.key("2")?
+    t.wait("2 on this item")?
+    // 25 seconds are at five eighths of the track. A click there chooses nothing, and one in a segment does.
+    let track = t.place("#track")?
+    t.click((track[0] + track[2] * 0.125).to_u64(), (track[1] + 24.0 + 120.0 + 22.0).to_u64())?
+    t.wait("Bus chosen")?
+    let at = time_shown(mut t)?
+    expect(std.f64.abs(at - 5.0) < 0.05, "a click at 5 s went to ${at}")?
+    t.key("+", true)?
+    t.key("+", true)?
+    t.wait("0:05</span>")?
+    std.time.sleep(std.time.millis(300))
+    t.shot("${shots}/sound-zoomed-dark.png", "dark")?
+    t.key("Enter")?
+    t.wait("talk.mp3")?
+    t.wait("0:00.00 / 0:40.0")?
+    t.key(" ")?
+    std.time.sleep(std.time.millis(1000))
+    let heard = time_shown(mut t)?
+    expect(heard > 0.4 && heard < 2.0, "after 1 s of playing, the MP3 is at ${heard}")?
+    t.key("Enter")?
+    t.wait("4 / 6")?
+    std.time.sleep(std.time.millis(1500))
+    std.sys.Stdio.eprintln("clips: this browser ${if t.html()?.contains("cannot be played") { "cannot play" } else { "plays" }} H.264 in MP4")
+    t.shot("${shots}/clip-mp4.png")?
+    t.key("x")?
+    t.wait("This video cannot be played")?
+    t.wait("clips/broken.webm")?
+    t.key("1")?
+    t.shot("${shots}/clip-broken.png")?
+    t.key("x")?
+    t.wait("This sound cannot be played")?
+    t.wait("clips/gone.wav")?
+    let good = std.sys.Fs.read("${s.data}/clips/talk.wav") catch { _ => fail Failed { what: "no sound" } }
+    std.sys.Fs.write("${s.data}/clips/gone.wav", good) catch { _ => fail Failed { what: "could not write" } }
+    t.key("r")?
+    t.wait("0:00.00 / 0:40.00")?
+    t.key("f")?
+    t.key("Enter")?
+    t.wait("What next")?
+    t.wait("Every label is saved")?
+    let log = read_log(s.data)?
+    expect(times_of(log, "talk") == "Bus 0.0-10.0, Cyclist 10.0-17.0", "talk: ${times_of(log, "talk")}")?
+    expect(log.state("broken").annotations.is_empty() && log.state("gone").flagged, "a broken clip was labelled")?
+}
+
+/// Labels and words for whole clips.
+fn test_whole(mut t: Tab, s: Server, shots: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, tls.Tls } fails { Failed }
+{
+    t.wait("0:00.00 / 0:48.0")?
+    t.key("2")?
+    t.wait("aria-pressed=\"true\"")?
+    t.key("t")?
+    t.wait("turns the hotkeys back on")?
+    t.type_text("First.")?
+    t.key("1")?
+    t.shot("${shots}/whole.png")?
+    // Straight on to the next item with the mouse, before the words are saved by themselves.
+    let next = t.place(".actions button")?
+    std.time.sleep(std.time.millis(1000))
+    t.type_text(" Second.")?
+    t.click((next[0] + 20.0).to_u64(), (next[1] + 20.0).to_u64())?
+    t.wait("2 / 6")?
+    t.wait("0:00.00 / 0:40.00")?
+    t.key("3")?
+    t.key("Enter")?
+    t.wait("3 / 6")?
+    wait_saved(mut t)?
+    let film = read_log(s.data)?.state("film")
+    expect(film.status == .Done && film.annotations.len() == 2u64, "film: ${std.json.encode(film.annotations)}")?
+    expect(film.annotations[0].label == "Cyclist" && film.annotations[1].text == .Some("First. Second."), "film: ${std.json.encode(film.annotations)}")?
+    t.go("http://127.0.0.1:${s.port}/")?
+    t.wait("3 / 6")?
+    t.wait("0:00.00 / 0:40.0")?
+    keys(mut t, "k", 2u64)?
+    t.wait("0:00.00 / 0:48.0")?
+    // Undo takes the words back one change at a time.
+    t.key("t")?
+    t.wait("turns the hotkeys back on")?
+    t.type_text("More. ")?
+    t.key("Escape")?
+    t.wait("starts typing")?
+    t.shot("${shots}/whole-dark.png", "dark")?
+    t.key("z")?
+    wait_saved(mut t)?
+    let again = read_log(s.data)?.state("film")
+    expect(again.annotations[1].text == .Some("First. Second."), "undo left ${std.json.encode(again.annotations)}")?
+}

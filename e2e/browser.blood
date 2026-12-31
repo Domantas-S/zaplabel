@@ -162,6 +162,40 @@ pub fn Tab.shot(mut t: Tab, path: str, theme: str = "light")
     std.sys.Fs.write(path, png) catch { _ => fail Failed { what: "could not write ${path}" } }
 }
 
+/// Types text into the field that has the focus.
+pub fn Tab.type_text(mut t: Tab, text: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    let _ = t.call("Input.insertText", "{\"text\":${std.json.encode(text)}}")?
+}
+
+/// Where the first element matching `selector` is on the page: left, top, width and height.
+pub fn Tab.place(mut t: Tab, selector: str) -> [f64; 4]
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    let root: Option<u64> = try { std.json.Cursor.new(std.bytes.of_str(t.call("DOM.getDocument", "{\"depth\":0}")?)).field("root")?.field("nodeId")?.as_u64()? }
+    let found = t.call("DOM.querySelector", "{\"nodeId\":${root ?? 0u64},\"selector\":\"${selector}\"}")?
+    let node: Option<u64> = try { std.json.Cursor.new(std.bytes.of_str(found)).field("nodeId")?.as_u64()? }
+    let model = t.call("DOM.getBoxModel", "{\"nodeId\":${node ?? 0u64}}")?
+    let q: Option<Vec<f64>> = try {
+        let list = std.json.Cursor.new(std.bytes.of_str(model)).field("model")?.field("content")?
+        let out: Vec<f64> = []
+        while list.next_elem()? is .Some(n) { out.push(n.as_f64()?) }
+        out
+    }
+    let .Some(c) = q else { fail Failed { what: "no place for ${selector}" } }
+    [c[0], c[1], c[4] - c[0], c[5] - c[1]]
+}
+
+/// A picture of one part of the page, as a PNG file.
+pub fn Tab.part(mut t: Tab, at: [f64; 4]) -> Vec<u8>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    let clip = "{\"x\":${at[0]},\"y\":${at[1]},\"width\":${at[2]},\"height\":${at[3]},\"scale\":1}"
+    let data = text_at(t.call("Page.captureScreenshot", "{\"format\":\"png\",\"optimizeForSpeed\":true,\"clip\":${clip}}")?, "data")
+    std.enc.base64_decode_vec(std.bytes.of_str(data), .Standard) catch { _ => fail Failed { what: "bad screenshot" } }
+}
+
 /// How long one key press took, in ms.
 @derive(Copy, Eq, Show)
 pub struct Press {

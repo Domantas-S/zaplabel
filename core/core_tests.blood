@@ -485,3 +485,140 @@ test "the middle button moves the view and keeps the box" {
     assert near(b.lens.middle.x, was.lens.middle.x + 100.0 / k) && near(b.lens.middle.y, was.lens.middle.y + 50.0 / k)
     assert b.shape == was.shape
 }
+
+priv fn listening() -> (Session, Clip) {
+    let labels: Vec<Label> = [Label { name: "A", key: "1" }, Label { name: "B", key: "2" }]
+    let items: Vec<Loaded> = [Loaded { item: Item { id: "i", clip: "a.wav" } }]
+    let s = Session.new(Start { project: Project { name: "t", task: .Segments, labels, clips: true }, marks: ".", items })
+    let c = Clip {}
+    c.report("0 40 - 0", [])
+    (move s, move c)
+}
+
+priv fn segments(s: Session) -> str {
+    let .Some(l) = s.now() else { return "" }
+    std.text.join(["${a.label}:${(a.start ?? Place { value: -1.0 }).value}-${(a.end ?? Place { value: -1.0 }).value}" for a in l.state.annotations], " ")
+}
+
+test "a key starts a segment and ends it, also two labels at once" {
+    let (s, c) = listening()
+    c.jump(10.4)
+    assert s.mark_time(mut c, 0u64) is .Started
+    assert s.mark_time(mut c, 0u64) is .TooShort
+    c.jump(12.0)
+    assert s.mark_time(mut c, 1u64) is .Started
+    c.jump(18.9)
+    let .Saved(e) = s.mark_time(mut c, 0u64) else { assert false; return }
+    assert std.json.encode(e.annotations[0]) == "{\"kind\":\"segment\",\"label\":\"A\",\"start\":10.4,\"end\":18.9}"
+    // Ended at an earlier time than it started.
+    c.jump(3.25)
+    assert s.mark_time(mut c, 1u64) is .Saved(_)
+    assert segments(s) == "B:3.25-12.0 A:10.4-18.9"
+    assert c.opened.is_empty()
+}
+
+test "a chosen segment is relabelled and its edges move" {
+    let (s, c) = listening()
+    let times: Vec<f64> = [1.0, 2.0, 5.0, 9.0]
+    for t in times {
+        c.jump(t)
+        let _ = s.mark_time(mut c, 0u64)
+    }
+    let .Some(l) = s.now() else { assert false; return }
+    let marks = l.state.annotations.clone()
+    c.jump(3.0)
+    c.next_mark(marks, false)
+    assert c.mark == .Some(1u64) && c.time == 5.0
+    assert s.mark_time(mut c, 1u64) is .Saved(_)
+    c.jump(9.5)
+    assert s.move_edge(mut c, false) is .None
+    assert s.move_edge(mut c, true) is .Some(_)
+    c.jump(0.5)
+    assert s.move_edge(mut c, false) is .Some(_)
+    // It now starts first, and is still the chosen one.
+    assert segments(s) == "B:0.5-9.5 A:1.0-2.0" && c.mark == .Some(0u64)
+}
+
+test "looping repeats the chosen segment" {
+    let (s, c) = listening()
+    c.jump(5.0)
+    let _ = s.mark_time(mut c, 0u64)
+    c.jump(9.0)
+    let _ = s.mark_time(mut c, 0u64)
+    let .Some(l) = s.now() else { assert false; return }
+    let marks = l.state.annotations.clone()
+    c.choose(marks, 0u64)
+    c.loops = true
+    c.toggle_play(marks)
+    c.report("8.98 40 - ${c.jumps}", marks)
+    assert c.time == 8.98
+    let jumps = c.jumps
+    c.report("9.01 40 - ${c.jumps}", marks)
+    assert c.playing && c.time == 5.0 && c.jumps == jumps + 1u64
+    // Sent before the browser made that jump.
+    c.report("9.02 40 - ${jumps}", marks)
+    assert c.time == 5.0
+    // The whole clip repeats too, after the browser stopped at the end.
+    c.mark = .None
+    c.report("40 40 pause ${c.jumps}", marks)
+    assert c.playing && c.time == 0.0
+    c.report("12 40 pause ${c.jumps}", marks)
+    assert !c.playing && c.time == 12.0
+}
+
+test "the timeline zooms and follows the time" {
+    let (_s, c) = listening()
+    c.jump(20.0)
+    c.zoom_by(true)
+    c.zoom_by(true)
+    assert c.shown() == 10.0 && c.from == 15.0 && c.place(20.0) == 0.5
+    c.report("25.5 40 - ${c.jumps}", [])
+    assert c.from == 24.5
+    c.jump(40.0)
+    assert c.from == 30.0
+    for _i in 0..5u64 { c.zoom_by(false) }
+    assert c.from == 0.0 && c.zoom == 1.0
+    for _i in 0..20u64 { c.zoom_by(true) }
+    assert c.shown() >= 2.0
+}
+
+test "times read like a clock" {
+    assert clock_text(0.0, false) == "0:00" && clock_text(62.504, true) == "1:02.50"
+    assert clock_text(3725.0, false) == "1:02:05" && clock_text(59.999, true) == "1:00.00"
+}
+
+test "words belong to a segment or to the whole clip" {
+    let (s, c) = listening()
+    assert s.write(.None, "Hello") is .Some(_)
+    assert s.write(.None, "Hello") is .None
+    c.jump(1.0)
+    let _ = s.mark_time(mut c, 0u64)
+    c.jump(2.0)
+    let _ = s.mark_time(mut c, 0u64)
+    let .Some(l) = s.now() else { assert false; return }
+    let marks = l.state.annotations.clone()
+    let .Some(i) = segment_to_type(marks, 2.5) else { assert false; return }
+    assert s.write(.Some(i), "Zoë 👋") is .Some(_)
+    let .Some(m) = s.now() else { assert false; return }
+    assert words_of(m.state.annotations, .Some(i)) == "Zoë 👋" && words_of(m.state.annotations, .None) == "Hello"
+}
+
+test "choosing a label keeps the typed words" {
+    let s = session(false, 1u64)
+    let _ = s.write(.None, "Hello")
+    assert !s.can_accept()
+    let _ = s.choose(0u64)
+    assert s.can_accept()
+    let .Some(l) = s.now() else { assert false; return }
+    assert words_of(l.state.annotations, .None) == "Hello"
+    let only = Session.new(Start { project: Project { name: "t", transcribe: true, clips: true }, marks: ".", items: [Loaded { item: Item { id: "i", clip: "a.mp3" } }] })
+    assert !only.can_accept()
+    let _ = only.write(.None, "Hi")
+    assert only.can_accept()
+}
+
+test "clips can be named audio or video" {
+    let a = parse_jsonl(std.bytes.of_str("{\"id\":1,\"audio\":\"a.mp3\"}\n{\"id\":2,\"video\":\"b.mp4\"}")) catch { _ => { assert false; return } }
+    let b = parse_csv("id,video\n2,b.mp4") catch { _ => { assert false; return } }
+    assert a[0].clip == "a.mp3" && a[1] == b[0]
+}

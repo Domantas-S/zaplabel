@@ -16,6 +16,8 @@ pub service Labels {
     fn page(first: u64, n: u64) -> Vec<zap.core.Loaded>
     /// The path of item `i`'s image inside the dataset folder.
     fn image(i: u64) -> Option<str>
+    /// The same for a sound or video.
+    fn clip(i: u64) -> Option<str>
     fn dir() -> str
 }
 
@@ -71,6 +73,11 @@ pub layer Labels.File(state: Shared<Mutex<Stored>>): Labels needs { std.sys.Fs }
     fn image(i: u64) -> Option<str> {
         state.with_mutex { s =>
             if i < s.data.items.len() && !s.data.items[i].image.is_empty() { .Some(s.data.items[i].image.clone()) } else { .None }
+        }
+    }
+    fn clip(i: u64) -> Option<str> {
+        state.with_mutex { s =>
+            if i < s.data.items.len() && !s.data.items[i].clip.is_empty() { .Some(s.data.items[i].clip.clone()) } else { .None }
         }
     }
     fn dir() -> str { state.with_mutex { s => s.data.dir.clone() } }

@@ -1,4 +1,4 @@
-/// Serves the dataset's images. Only files that belong to an item can be asked for, by item number.
+/// Serves the dataset's images, sounds and videos. Only files that belong to an item can be asked for, by item number.
 namespace zap.server
 
 priv const MAX_IMAGE: u64 = 268_435_456u64
@@ -8,14 +8,49 @@ pub fn image(req: http.Request, number: str) -> http.Response needs { std.sys.Fs
     let .Some(n) = i else { return http.Response.status(404u16) }
     let .Some(path) = Labels.image(n) else { return http.Response.status(404u16) }
     if !zap.core.is_image(path) { return http.Response.status(404u16) }
+    http.StaticReply.into_response(open_item(req, path), MAX_IMAGE)
+}
+
+/// Refuses `..`, hidden files and symbolic links, so nothing outside the folder gets out.
+priv fn open_item(req: http.Request, path: str) -> http.StaticReply needs { std.sys.Fs, Labels } {
     let raw = ""
     for part in path.split("/") {
         if !raw.is_empty() { raw.push("/") }
         std.url.encode_component(mut raw, part)
     }
-    // Refuses `..`, hidden files and symbolic links, so nothing outside the folder gets out.
-    let root = std.path.OsPath.from_str(Labels.dir())
     // The browser may keep a copy, but asks each time whether the file has changed.
-    let options = http.FileOptions { cache_control: .Some("no-cache"), max_buffered_bytes: MAX_IMAGE }
-    http.serve_file(root, raw, req, options)
+    http.open_static_file(std.path.OsPath.from_str(Labels.dir()), raw, req, http.FileOptions { cache_control: .Some("no-cache") })
+}
+
+/// The path of item `number`'s sound or video.
+priv fn clip_path(number: str) -> Option<str> needs { Labels } {
+    let i: Option<u64> = try { std.num.parse_u64(number)? }
+    let .Some(n) = i else { return .None }
+    let .Some(path) = Labels.clip(n) else { return .None }
+    if zap.core.is_sound(path) || zap.core.is_video(path) { .Some(move path) } else { .None }
+}
+
+/// The most we send at once. Browsers open a long video with `Range: bytes=0-` and ask again for the rest, so
+/// a shorter answer is fine. `http.serve_file` refuses such requests for files over 16 MB.
+priv const MAX_RANGE: u64 = 2_097_152u64
+
+pub fn clip(req: http.Request, number: str) -> http.Response needs { std.sys.Fs, Labels } {
+    let .Some(path) = clip_path(number) else { return http.Response.status(404u16) }
+    match open_item(req, path) {
+        .Reply(r) => r,
+        .File { head, file, offset, len } => {
+            if head.is_head || head.range is .None || len <= MAX_RANGE {
+                return http.StaticReply.into_response(.File { head, file: move file, offset, len }, MAX_IMAGE)
+            }
+            let got: Option<Vec<u8>> = try { std.sys.Fs.read_exact_at(file, offset, MAX_RANGE)? }
+            std.sys.Fs.close_quiet(move file)
+            let .Some(bytes) = move got else { return http.Response.status(500u16) }
+            http.Response.bytes(206u16, move bytes)
+                .with_content_type(head.content_type)
+                .with_header("Content-Range", "bytes ${offset}-${offset + MAX_RANGE - 1u64}/${head.total_len}")
+                .with_header("Accept-Ranges", "bytes")
+                .with_header("Cache-Control", "no-cache")
+                .with_header("ETag", head.etag)
+        },
+    }
 }

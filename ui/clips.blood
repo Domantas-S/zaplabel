@@ -1,0 +1,364 @@
+/// Playing and marking sounds and videos. `public/video.js` controls the player; the app talks to it through
+/// attributes on the `<video>` element, and hears back through a hidden text field.
+namespace zap.ui
+
+pub fn marks_time(s: State) -> bool { s.session.project.task == .Segments }
+
+/// Path of the current sound or video, or nothing.
+pub fn clip_path(s: State) -> str {
+    let .Some(l) = s.session.now() else { return "" }
+    l.item.clip.clone()
+}
+
+/// Starts from the beginning when another item has come up.
+fn new_clip(mut s: State) {
+    if s.clip.at == s.session.at { return }
+    // The count goes on, so that answers about the last clip are not mistaken for this one.
+    s.clip = zap.core.Clip { at: s.session.at, jumps: s.clip.jumps + 1u64, loops: s.clip.loops }
+    s.typing = false
+}
+
+/// The segment whose words are typed, or the whole clip. None if there is nowhere to type.
+fn typing_into(s: State) -> Option<Option<u64>> {
+    if !s.session.project.transcribe || clip_path(s).is_empty() { return .None }
+    if !marks_time(s) { return .Some(.None) }
+    if s.clip.mark is .Some(i) { .Some(.Some(i)) } else { .None }
+}
+
+/// The words as typed so far.
+fn typed(s: State) -> str {
+    if s.draft is .Some(t) { return t.clone() }
+    zap.core.words_of(marks(s), typing_into(s) ?? .None)
+}
+
+/// Saves typed words. This runs before anything else happens, so they are never left behind.
+fn keep_words(mut s: State, mut c: web.Cmds<Msg>) {
+    let .Some(words) = std.mem.take(mut s.draft) else { return }
+    let .Some(place) = typing_into(s) else { return }
+    let e = s.session.write(place, words)
+    save(mut s, move e, s.session.at, mut c)
+}
+
+fn start_typing(mut s: State, mut c: web.Cmds<Msg>) {
+    if !visible(s) { c.skip_draw(); return }
+    if marks_time(s) && s.clip.mark is .None {
+        s.clip.mark = zap.core.segment_to_type(marks(s), s.clip.time)
+        if s.clip.mark is .None { s.hint = "Mark a segment first"; return }
+    }
+    c.focus_target(.Select("#words"))
+}
+
+fn stop_typing(mut s: State, mut c: web.Cmds<Msg>) {
+    s.typing = false
+    c.focus_target(.Select("main"), web.FocusOptions { prevent_scroll: true, ensure_tabindex: true })
+}
+
+/// Hears from the player. Draws only if something changed.
+fn heard(mut s: State, text: str, mut c: web.Cmds<Msg>) {
+    let before = s.clip.clone()
+    s.clip.report(text, marks(s))
+    if s.clip == before { c.skip_draw() }
+}
+
+/// The waveform that belongs on screen now, as an address. Only WAV files have one.
+fn wave_wanted(s: State) -> str {
+    if !s.clip.ready() || !std.text.ascii_lower_str(clip_path(s)).ends_with(".wav") { return "" }
+    "/api/peaks/${s.clip.at}?from=${s.clip.from}&to=${s.clip.from + s.clip.shown()}"
+}
+
+fn ask_wave(mut s: State, mut c: web.Cmds<Msg>) {
+    if s.wave_asked is .Some(_) { return }
+    let want = wave_wanted(s)
+    if want.is_empty() || want == s.wave_of { return }
+    s.wave_asked = .Some(c.fetch(web.Request.get(want).with_timeout(TIMEOUT)).raw())
+    s.wave_of = move want
+}
+
+fn got_wave(mut s: State, move r: Result<web.Response, web.NetError>) {
+    s.wave_asked = .None
+    let peaks: Option<Vec<u64>> = match r {
+        .Ok(resp) => try { std.json.decode_bytes<Vec<u64>>(resp.body)? },
+        .Err(_) => .None,
+    }
+    s.wave = move peaks ?? []
+}
+
+/// Heights of the parts of the timeline, in pixels. The app needs them to know which row was clicked.
+const RULER: u64 = 24u64
+const WAVE: u64 = 120u64
+const LANE: u64 = 44u64
+
+fn has_wave(s: State) -> bool { std.text.ascii_lower_str(clip_path(s)).ends_with(".wav") }
+
+/// A press or drag on the timeline.
+fn press_time(mut s: State, e: web.PointerEvent, down: bool) {
+    if e.width < 1.0 { return }
+    let t = s.clip.from + (e.local_x / e.width).to_f64() * s.clip.shown()
+    if down && marks_time(s) {
+        s.clip.mark = .None
+        let above = (RULER + if has_wave(s) { WAVE } else { 0u64 }).to_f64()
+        let y = e.local_y.to_f64() - above
+        if y >= 0.0 {
+            let lane = (y / LANE.to_f64()).to_u64()
+            if lane < s.session.project.labels.len() { s.clip.mark = zap.core.segment_at(marks(s), s.session.project.labels[lane].name, t) }
+        }
+    }
+    s.clip.jump(t)
+}
+
+fn mark_time(mut s: State, i: u64, mut c: web.Cmds<Msg>) {
+    match s.session.mark_time(mut s.clip, i) {
+        .Saved(e) => save(mut s, .Some(move e), s.session.at, mut c),
+        .TooShort => s.hint = "Play or step on before you end this segment",
+        .Started | .Nothing => {},
+    }
+}
+
+fn move_edge(mut s: State, end: bool, mut c: web.Cmds<Msg>) {
+    if s.clip.mark is .None { s.hint = "Choose a segment first"; return }
+    let e = s.session.move_edge(mut s.clip, end)
+    if e is .None { s.hint = if end { "The end must come after the start" } else { "The start must come before the end" } }
+    save(mut s, move e, s.session.at, mut c)
+}
+
+priv fn pct(x: f64) -> str { "${std.text.fmt_f64_fixed(x * 100.0, 3u64)}%" }
+
+/// The players: the current clip, and the next one, which the browser loads ahead.
+priv fn draw_players(s: State, mut v: web.View<Msg>) {
+    let last = std.num.min(s.session.at + 2u64, s.session.len())
+    for i in s.session.at..last {
+        let .Some(l) = s.session.items[i] else { continue }
+        if l.item.clip.is_empty() { continue }
+        let now = i == s.session.at
+        let tries = if now { s.clip.tries } else { 0u64 }
+        let key = "clip-${i}-${tries}"
+        v.el("video", key: key) { v =>
+            v.class(if now { "now" } else { "soon" })
+            v.attr("src", if tries == 0u64 { "/clip/${i}" } else { "/clip/${i}?try=${tries}" })
+            v.attr("preload", "auto")
+            v.attr("playsinline", "")
+            v.attr("tabindex", "-1")
+            if !now || !s.ready { return }
+            v.attr("data-play", if s.clip.playing { "1" } else { "0" })
+            v.attr("data-to", "${s.clip.target}")
+            v.attr("data-jump", "${s.clip.jumps}")
+        }
+    }
+    v.el("input", id: "clip-time", key: "clip-time") { v =>
+        v.attr("type", "hidden")
+        v.on(web.INPUT) { e => .Some(.Heard(e.value.clone())) }
+    }
+}
+
+priv fn draw_transport(s: State, mut v: web.View<Msg>) {
+    let off = !visible(s)
+    v.div(class: "transport") { v =>
+        action_button(mut v, s, .Play, if s.clip.playing { "Pause" } else { "Play" }, off)
+        plain_button(mut v, "back", "action", .Seek(-1.0), off) { v => cap(mut v, "ArrowLeft"); v.text("Back") }
+        plain_button(mut v, "forward", "action", .Seek(1.0), off) { v => cap(mut v, "ArrowRight"); v.text("Forward") }
+        action_button(mut v, s, .Loop, if s.clip.loops { "Loop on" } else { "Loop off" }, off)
+        if marks_time(s) {
+            action_button(mut v, s, .ZoomOut, "", off)
+            action_button(mut v, s, .ZoomIn, "Zoom", off)
+        }
+        v.span(class: "time") { v =>
+            if off { v.text("Loading") } else { v.text("${zap.core.clock_text(s.clip.time, true)} / ${zap.core.clock_text(s.clip.length, true)}") }
+        }
+    }
+}
+
+/// Which colour bar `i` of `n` has: that of the segment there.
+priv fn bar_tint(s: State, all: [zap.core.Annotation], t: f64) -> str {
+    for a in all {
+        if zap.core.segment_of(a) is .Some(p) && t >= p.start && t < p.end { return tint(s, a.label) }
+    }
+    "plain"
+}
+
+/// One path per colour, so that a long wave is only a few elements.
+priv fn draw_wave(s: State, mut v: web.View<Msg>) {
+    let n = s.wave.len()
+    if n == 0u64 || s.wave_of != wave_wanted(s) { return }
+    let all = marks(s)
+    let names: Vec<str> = ["plain", "blue", "orange", "teal", "plum"]
+    let paths: Vec<str> = ["", "", "", "", ""]
+    for i in 0..n {
+        let t = s.clip.from + (i.to_f64() + 0.5) / n.to_f64() * s.clip.shown()
+        let colour = bar_tint(s, all, t)
+        let k = names.find_index { x => x == colour } ?? 0u64
+        // Quiet speech would be a flat line without the square root.
+        let h = std.num.max(std.f64.sqrt(s.wave[i].to_f64() / 1000.0) * 56.0, 1.0)
+        paths[k].push("M${i} ${std.text.fmt_f64_fixed(60.0 - h, 1u64)}v${std.text.fmt_f64_fixed(h * 2.0, 1u64)}h.65v-${std.text.fmt_f64_fixed(h * 2.0, 1u64)}z")
+    }
+    v.el("svg") { v =>
+        v.attr("viewBox", "0 0 ${n} 120")
+        v.attr("preserveAspectRatio", "none")
+        v.attr("aria-hidden", "true")
+        for k in 0..names.len() {
+            if paths[k].is_empty() { continue }
+            v.el("path") { v => v.attr("d", paths[k]); v.class(names[k]) }
+        }
+    }
+}
+
+/// Changes when the wave looks different, so it is not drawn again for every frame while playing.
+priv fn wave_rev(s: State) -> u64 {
+    let look = "${s.wave_of} ${wave_wanted(s)} ${s.wave.len()}"
+    for a in marks(s) { if zap.core.segment_of(a) is .Some(p) { look.push(" ${p.start} ${p.end} ${a.label}") } }
+    std.num.max(std.hash.xxh64(std.bytes.of_str(look), 0u64), 1u64)
+}
+
+/// A bar from `start` to `end`, or nothing if that part is not on screen.
+priv fn draw_bar(s: State, mut v: web.View<Msg>, start: f64, end: f64, class: str, on: bool) {
+    let (a, b) = (s.clip.place(start), s.clip.place(end))
+    if b < 0.0 || a > 1.0 || a == 1.0 && b > 1.0 { return }
+    let (from, to) = (std.num.max(a, 0.0), std.num.min(b, 1.0))
+    v.span(class: "seg") { v =>
+        v.class(class)
+        if on { v.class("on") }
+        if a < 0.0 { v.class("before") }
+        if b > 1.0 { v.class("after") }
+        v.attr("style", "left:${pct(from)};width:${pct(to - from)}")
+    }
+}
+
+priv fn draw_timeline(s: State, mut v: web.View<Msg>) {
+    let labels = s.session.project.labels
+    let lanes = marks_time(s)
+    let all = marks(s)
+    v.div(class: "timeline") { v =>
+        if lanes {
+            v.div(class: "names") { v =>
+                if has_wave(s) { v.class("with-wave") }
+                for l in labels { v.span { v => v.text(l.name) } }
+            }
+        }
+        v.div(class: "track", id: "track") { v =>
+            v.on(web.POINTER_DOWN, web.Listen { prevent: true }) { e => if e.button == 0u8 { .Some(.Track(e, true)) } else { .None } }
+            v.on(web.POINTER_MOVE) { e => if e.buttons == 1u16 { .Some(.Track(e, false)) } else { .None } }
+            v.div(class: "ruler") { v =>
+                if !s.clip.ready() { return }
+                let step = s.clip.tick()
+                let t = std.f64.ceil(s.clip.from / step) * step
+                // Leaves out a time that would stick out on the right.
+                while s.clip.place(t) < 0.96 {
+                    v.span(class: "tick") { v =>
+                        v.attr("style", "left:${pct(s.clip.place(t))}")
+                        v.text(if step < 1.0 { zap.core.clock_text(t, true) } else { zap.core.clock_text(t, false) })
+                    }
+                    t += step
+                }
+            }
+            if has_wave(s) { v.div(class: "wave") { v => v.memo(1u64, wave_rev(s)) { v => draw_wave(s, mut v) } } }
+            if !lanes { v.div(class: "lane plain") { _v => } }
+            if lanes {
+                for l in labels {
+                    v.div(class: "lane") { v =>
+                        for i in 0..all.len() {
+                            if all[i].label != l.name { continue }
+                            if zap.core.segment_of(all[i]) is .Some(p) { draw_bar(s, mut v, p.start, p.end, tint(s, l.name), s.clip.mark == .Some(i)) }
+                        }
+                        if s.clip.open_since(l.name) is .Some(t) {
+                            let look = "${tint(s, l.name)} open"
+                            draw_bar(s, mut v, std.num.min(t, s.clip.time), std.num.max(t, s.clip.time), look, false)
+                        }
+                    }
+                }
+            }
+            if s.clip.ready() {
+                v.span(class: "playhead") { v => v.attr("style", "left:${pct(std.num.clamp(s.clip.place(s.clip.time), 0.0, 1.0))}") }
+            }
+        }
+    }
+}
+
+/// Where to type what is said. Its place is always there, so nothing moves when a segment is chosen.
+priv fn draw_words(s: State, mut v: web.View<Msg>) {
+    v.div(class: "words") { v =>
+        let keys = s.session.project.keys
+        let all = marks(s)
+        let place = typing_into(s)
+        let title = if place is .Some(.Some(i)) && i < all.len() && zap.core.segment_of(all[i]) is .Some(p) {
+            "${all[i].label}, ${zap.core.clock_text(p.start, true)} to ${zap.core.clock_text(p.end, true)}"
+        } else if place is .Some(_) { "What is said" } else { "No segment chosen" }
+        v.el("label") { v => v.attr("for", "words"); v.text(title) }
+        let which = if place is .Some(.Some(i)) { "${i}" } else { "all" }
+        let key = "words-${s.session.at}-${which}"
+        v.el("textarea", id: "words", key: key, dir: .Auto) { v =>
+            v.attr("rows", "3")
+            if place is .None || !visible(s) { v.attr("disabled", "") }
+            v.value(typed(s))
+            v.on(web.INPUT) { e => .Some(.Typed(e.value.clone())) }
+            v.on(web.FOCUS_IN) { _e => .Some(.Typing(true)) }
+            v.on(web.FOCUS_OUT) { _e => .Some(.Typing(false)) }
+        }
+        v.p(class: "typing-note") { v =>
+            if s.typing {
+                v.text("Letters and numbers now write text. ")
+                cap(mut v, "Escape", true)
+                v.text(" turns the hotkeys back on, ")
+                cap(mut v, "Ctrl")
+                cap(mut v, "Enter")
+                v.text(" plays or pauses")
+            } else {
+                cap(mut v, keys.write)
+                v.text(if marks_time(s) { " types what is said in the chosen or latest segment" } else { " starts typing" })
+            }
+        }
+    }
+}
+
+pub fn draw_clip(s: State, mut v: web.View<Msg>) {
+    let path = clip_path(s)
+    let film = zap.core.is_video(path)
+    let lanes = if marks_time(s) { s.session.project.labels.len() } else { 1u64 }
+    v.div(class: "clip") { v =>
+        if film { v.class("film") }
+        // What is left of the window's height goes to the video.
+        let below = lanes * LANE + RULER + if s.session.project.transcribe { 190u64 } else { 0u64 }
+        v.attr("style", "--below:${below}px")
+        v.div(class: "screen") { v =>
+            draw_players(s, mut v)
+            if s.clip.failed && film { draw_broken(s, path, mut v) }
+        }
+        if s.clip.failed && !film { draw_broken(s, path, mut v); return }
+        if !film { v.p(class: "path") { v => v.text(path) } }
+        if s.clip.failed { return }
+        if film { draw_transport(s, mut v); draw_timeline(s, mut v) } else { draw_timeline(s, mut v); draw_transport(s, mut v) }
+        if s.session.project.transcribe { draw_words(s, mut v) }
+    }
+}
+
+priv fn draw_broken(s: State, path: str, mut v: web.View<Msg>) {
+    let title = if zap.core.is_video(path) { "This video cannot be played" } else { "This sound cannot be played" }
+    let why = "The file may be missing or damaged, or of a kind this browser cannot play. Put it right and try again, or skip this item and carry on."
+    draw_notice(mut v, title, path, why, true) { v =>
+        action_button(mut v, s, .Retry, "Try again")
+        action_button(mut v, s, .Skip, "Skip")
+        action_button(mut v, s, .Flag, "Flag")
+    }
+}
+
+fn clip_rail_text(s: State) -> str {
+    let name = chosen_label(s)
+    if !name.is_empty() { return "${name} chosen. Press a key to change its label" }
+    "Press a key to start, again to end"
+}
+
+fn listen_clip(s: State, mut sub: web.Subs<Msg>) {
+    if s.typing {
+        sub.shortcut("Escape", .StopTyping, web.ShortcutOptions { ignore_inputs: false })
+        sub.shortcut("Enter", .Do(.Play), web.ShortcutOptions { ctrl: true, ignore_inputs: false })
+    }
+    if s.draft is .Some(_) { sub.after("typed-${s.strokes}", std.time.millis(600), .Rested) }
+    if s.session.at_end() || clip_path(s).is_empty() { return }
+    let o = web.ShortcutOptions { repeat: true }
+    let fine = web.ShortcutOptions { shift: true, repeat: true }
+    sub.shortcut("ArrowRight", .Seek(1.0), o)
+    sub.shortcut("ArrowLeft", .Seek(-1.0), o)
+    sub.shortcut("ArrowUp", .Seek(10.0), o)
+    sub.shortcut("ArrowDown", .Seek(-10.0), o)
+    // One frame of a video at 25 frames a second.
+    sub.shortcut("ArrowRight", .Seek(0.04), fine)
+    sub.shortcut("ArrowLeft", .Seek(-0.04), fine)
+}

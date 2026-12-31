@@ -169,6 +169,7 @@ pub fn Session.choose(mut s: Session, i: u64) -> Option<Event> {
     let had = s.has_label(name)
     let multi = s.project.multi
     let .Some(l) = s.now() else { return .None }
+    let words = [a.clone() for a in l.state.annotations if a.kind == "text"]
     let marks: Vec<Annotation> = []
     if multi {
         // Kept in the project's order, whatever order the keys were pressed in.
@@ -181,6 +182,7 @@ pub fn Session.choose(mut s: Session, i: u64) -> Option<Event> {
         marks.push(Annotation { kind: "choice", label: move name })
     }
     let done = l.state.status == .Done && (multi || !marks.is_empty())
+    for w in move words { marks.push(move w) }
     let state = ItemState {
         status: if done { .Done } else { .Open },
         flagged: l.state.flagged,
@@ -193,7 +195,11 @@ pub fn Session.choose(mut s: Session, i: u64) -> Option<Event> {
 /// or picture can have nothing to mark.
 pub fn Session.can_accept(s: Session) -> bool {
     let .Some(l) = s.now() else { return false }
-    s.project.multi || s.project.task != .Classify || !l.state.annotations.is_empty()
+    if s.project.multi && !s.project.labels.is_empty() || s.project.task != .Classify { return true }
+    // Without labels, the task is only to type what is said.
+    if s.project.labels.is_empty() { return !words_of(l.state.annotations, .None).is_empty() }
+    for a in l.state.annotations { if a.kind == "choice" { return true } }
+    false
 }
 
 pub fn Session.accept(mut s: Session) -> Option<Event> {

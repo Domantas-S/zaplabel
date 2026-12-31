@@ -151,6 +151,52 @@ button:disabled { color: var(--muted); cursor: default; }
 .caption .action:has(+ .action) { padding-right: 0; }
 .caption .zoom { min-width: 5ch; text-align: right; }
 
+/* Sounds and videos. The timeline's heights are also in ui/clips.blood. */
+main:focus { outline: none; }
+.clip { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; max-width: 1080px; grid-area: 1 / 1 / 4 / 2; padding-bottom: 98px; }
+/* The message about unsaved labels keeps to the bottom of the window. There is room to scroll it off the text field. */
+main:has(.clip) .alarm-room { position: sticky; bottom: 16px; grid-area: 1 / 1 / 4 / 2; }
+.screen { position: relative; }
+.screen video { position: absolute; width: 1px; height: 1px; visibility: hidden; }
+.film .screen { width: 100%; max-width: 660px; height: clamp(180px, 100vh - var(--top) - var(--below) - 100px, 371px); }
+.film .screen video { width: 100%; height: 100%; object-fit: contain; border-radius: 4px; }
+.film .screen video.now { visibility: visible; }
+.film .screen .notice { position: absolute; inset: 0; min-height: 0; height: 100%; padding: 12px; gap: 8px; }
+.transport { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; width: 100%; min-height: 44px; white-space: nowrap; }
+.transport .action:has(+ .action kbd:last-child) { padding-right: 0; }
+.time { margin-left: auto; font: 500 16px/1.4 var(--mono); }
+.timeline { display: flex; width: 100%; }
+.names { flex: 0 0 96px; padding-top: 24px; font-weight: 500; }
+.names.with-wave { padding-top: 144px; }
+.names span { display: flex; align-items: center; height: 44px; padding-right: 8px; line-height: 1.2; overflow: hidden; overflow-wrap: anywhere; }
+.track { position: relative; flex: 1; min-width: 0; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
+.track > * { pointer-events: none; }
+.ruler { position: relative; height: 24px; }
+.tick { position: absolute; bottom: 0; height: 24px; padding-left: 9px; border-left: 1px solid var(--line); font: 500 12px/18px var(--mono); color: var(--muted); }
+.wave { height: 120px; }
+.wave svg { display: block; width: 100%; height: 100%; }
+.wave path { fill: var(--line-colour); }
+.wave .plain { fill: var(--muted); }
+.lane { position: relative; height: 44px; border-top: 1px solid var(--line); }
+.lane.plain { border-bottom: 1px solid var(--line); }
+.seg { position: absolute; top: 5px; height: 32px; min-width: 4px; border: 2px solid var(--line-colour); border-radius: 6px; background: var(--fill); }
+.seg.open, .seg.after { border-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.seg.before { border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.seg.on { outline: 2px solid var(--ink); outline-offset: 1px; }
+.playhead { position: absolute; top: 12px; bottom: 0; width: 2px; margin-left: -1px; background: var(--ink); }
+.playhead::before { content: ""; position: absolute; top: -6px; left: -5.5px; width: 13px; height: 13px; border: 2px solid var(--key-ink); border-radius: 50%; background: var(--key); }
+.words { width: 100%; }
+.words label { display: block; margin-bottom: 8px; font-weight: 600; }
+.words textarea {
+  display: block; width: 100%; height: 114px; padding: 10px 14px; border: 2px solid var(--line); border-radius: 10px; resize: none;
+  background: var(--surface); color: var(--ink); font: 400 20px/1.5 var(--sans);
+}
+.words textarea:disabled { background: none; }
+.words textarea:focus { border-color: var(--ink); outline: 3px solid var(--key); }
+.typing-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 24px; margin-top: 8px; font-weight: 500; color: var(--muted); }
+.since { margin-left: auto; font: 500 14px/1 var(--mono); white-space: nowrap; }
+.mark .range { font: 500 13px/1.35 var(--mono); }
+
 .notice {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; width: 100%; max-width: 920px; min-height: 400px;
   padding: 24px; border: 2px solid var(--line); border-radius: 4px; background: var(--surface); text-align: center;

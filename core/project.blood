@@ -19,6 +19,8 @@ pub enum Task {
     Spans
     /// Labels for boxes on a picture.
     Boxes
+    /// Labels for stretches of a sound or video.
+    Segments
 }
 
 @derive(Eq, Show, std.Json)
@@ -32,15 +34,19 @@ pub struct Project {
     pub question: str = "Labels"
     /// Whether an item can have several labels.
     pub multi: bool = false
-    pub labels: Vec<Label>
+    /// Whether to type what is said, in each segment or for the whole clip.
+    pub transcribe: bool = false
+    pub labels: Vec<Label> = []
     pub keys: Keys = Keys {}
+    /// Whether there are sounds or videos. The server finds out; the config cannot set it.
+    pub clips: bool = false
 }
 
 /// Something wrong with the dataset, in words for the user.
 @derive(Eq, Show)
 pub struct Problem { pub text: str }
 
-/// Fills in the label keys and refuses a config where one key would do two things.
+/// Reads a config, and refuses one that cannot work.
 pub fn Project.parse(json: [u8]) -> Project fails { Problem } {
     let p = std.json.decode_bytes<Project>(json) catch {
         std.json.Bad { at, field, .. } => {
@@ -48,10 +54,18 @@ pub fn Project.parse(json: [u8]) -> Project fails { Problem } {
             fail Problem { text: "zaplabel.json is not valid${name}, at byte ${at}" }
         },
     }
-    if p.labels.is_empty() { fail Problem { text: "zaplabel.json has no labels" } }
+    if p.labels.is_empty() && !(p.transcribe && p.task == .Classify) { fail Problem { text: "zaplabel.json has no labels" } }
+    p.clips = false
+    p.check_keys()?
+    p
+}
+
+/// Fills in the label keys and refuses one key for two things. Runs again once the items are known, because
+/// clips need more keys.
+pub fn Project.check_keys(mut p: Project) fails { Problem } {
     let names: Set<str> = Set.new()
     let used: Map<str, str> = Map.new()
-    for h in p.keys.table(p.task) {
+    for h in p.keys.table(p) {
         if h.key.is_empty() { fail Problem { text: "\"${h.what}\" has no key" } }
         if used.contains(lower(h.key)) { fail Problem { text: "the key ${h.key} is used twice" } }
         used.insert(lower(h.key), h.what.clone())
@@ -67,7 +81,6 @@ pub fn Project.parse(json: [u8]) -> Project fails { Problem } {
         if used.contains(lower(l.key)) { fail Problem { text: "the key ${l.key} is used twice" } }
         used.insert(lower(l.key), l.name.clone())
     }
-    p
 }
 
 /// The browser does not tell `a` from `A` in hotkeys.
@@ -82,6 +95,9 @@ pub struct Item {
     /// Path inside the dataset folder.
     @std.Json(omit_empty)
     pub image: str = ""
+    /// Path of a sound or video.
+    @std.Json(omit_empty)
+    pub clip: str = ""
 }
 
 /// Refuses missing and repeated IDs, because labels are stored by ID, and items without anything to label.
@@ -92,7 +108,8 @@ pub fn check_items(items: [Item], task: Task) fails { Problem } {
         let it = items[i]
         if it.id.is_empty() { fail Problem { text: "item ${i + 1u64} has no id" } }
         if !seen.insert(it.id.clone()) { fail Problem { text: "the id \"${it.id}\" is there twice" } }
-        if it.text.is_empty() && it.image.is_empty() { fail Problem { text: "item \"${it.id}\" has no text or image" } }
+        if it.text.is_empty() && it.image.is_empty() && it.clip.is_empty() { fail Problem { text: "item \"${it.id}\" has no text, image, audio or video" } }
+        if task == .Segments && it.clip.is_empty() { fail Problem { text: "item \"${it.id}\" has no audio or video, and \"task\" is \"segments\"" } }
         if task == .Spans && it.text.is_empty() { fail Problem { text: "item \"${it.id}\" has no text, and \"task\" is \"spans\"" } }
         if task == .Boxes && it.image.is_empty() { fail Problem { text: "item \"${it.id}\" has no image, and \"task\" is \"boxes\"" } }
     }
@@ -110,10 +127,12 @@ priv fn text_field(c: std.json.Cursor, key: str) -> str fails { std.json.Bad } {
 
 priv fn json_item(line: [u8]) -> Item fails { std.json.Bad } {
     let c = std.json.Cursor.new(line)
-    Item { id: text_field(c, "id")?, text: text_field(c, "text")?, image: text_field(c, "image")? }
+    let sound = text_field(c, "audio")?
+    let clip = if sound.is_empty() { text_field(c, "video")? } else { move sound }
+    Item { id: text_field(c, "id")?, text: text_field(c, "text")?, image: text_field(c, "image")?, clip }
 }
 
-/// One JSON object per line. Fields other than `id`, `text` and `image` are ignored.
+/// One JSON object per line. Fields other than `id`, `text`, `image`, `audio` and `video` are ignored.
 pub fn parse_jsonl(bytes: [u8]) -> Vec<Item> fails { Problem } {
     let items: Vec<Item> = []
     let at: u64 = 0u64
@@ -175,24 +194,36 @@ priv fn column(names: [str], name: str) -> Option<u64> { names.find_index { c =>
 
 priv fn cell(row: [str], at: Option<u64>) -> str { if at is .Some(i) && i < row.len() { row[i].clone() } else { "" } }
 
-/// The first row names the columns: `id`, and `text` or `image`.
+/// The first row names the columns: `id`, and `text`, `image`, `audio` or `video`.
 pub fn parse_csv(text: str) -> Vec<Item> fails { Problem } {
     let start: u64 = if text.starts_with("\u{feff}") { 3u64 } else { 0u64 }
     let rows = csv_rows(text[start..text.len()])
     if rows.is_empty() { return [] }
     let (id, body, image) = (column(rows[0], "id"), column(rows[0], "text"), column(rows[0], "image"))
+    let (sound, video) = (column(rows[0], "audio"), column(rows[0], "video"))
     if id is .None { fail Problem { text: "the CSV file has no \"id\" column" } }
     let items: Vec<Item> = []
     for r in 1..rows.len() {
         if rows[r].len() == 1u64 && rows[r][0].is_empty() { continue }
-        items.push(Item { id: cell(rows[r], id), text: cell(rows[r], body), image: cell(rows[r], image) })
+        let heard = cell(rows[r], sound)
+        let clip = if heard.is_empty() { cell(rows[r], video) } else { move heard }
+        items.push(Item { id: cell(rows[r], id), text: cell(rows[r], body), image: cell(rows[r], image), clip })
     }
     items
 }
 
 /// Whether a file in the dataset folder is an image we can show. SVG is left out: it can hold scripts.
 pub fn is_image(path: str) -> bool {
+    ends_in(path, [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp"])
+}
+
+/// Whether a file is a sound we can play. What a browser really plays also depends on the system.
+pub fn is_sound(path: str) -> bool { ends_in(path, [".wav", ".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac"]) }
+
+pub fn is_video(path: str) -> bool { ends_in(path, [".mp4", ".webm", ".m4v", ".mov", ".ogv"]) }
+
+priv fn ends_in(path: str, all: [str]) -> bool {
     let p = std.text.ascii_lower_str(path)
-    for ext in [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp"] { if p.ends_with(ext) { return true } }
+    for ext in all { if p.ends_with(ext) { return true } }
     false
 }

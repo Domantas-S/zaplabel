@@ -4,7 +4,7 @@ namespace zap.e2e
 
 @derive(cli.Command)
 pub struct Args {
-    @cli.Command(long: "test", help: "text, pictures, photos, offline, closed, keys, missing, spans or boxes")
+    @cli.Command(long: "test", help: "text, pictures, photos, offline, closed, keys, missing, spans, boxes, clips or whole")
     pub which: str
     @cli.Command(long: "chrome", help: "Path to Chromium")
     pub chrome: str
@@ -60,12 +60,12 @@ priv fn Server.stop(move s: Server) needs { std.sys.Process } {
 }
 
 /// The labels on disk, read the same way the server reads them.
-priv fn read_log(data: str) -> zap.core.Log needs { std.sys.Fs } fails { Failed } {
+fn read_log(data: str) -> zap.core.Log needs { std.sys.Fs } fails { Failed } {
     let bytes = std.sys.Fs.read("${data}/labels.jsonl") catch { _ => fail Failed { what: "no labels.jsonl" } }
     zap.core.Log.parse(bytes)
 }
 
-priv fn expect(ok: bool, what: str) fails { Failed } { if !ok { fail Failed { what: what.clone() } } }
+fn expect(ok: bool, what: str) fails { Failed } { if !ok { fail Failed { what: what.clone() } } }
 
 priv fn count(log: zap.core.Log, status: zap.core.Status) -> u64 {
     let n: u64 = 0u64
@@ -292,7 +292,7 @@ priv fn test_keys(mut t: Tab, s: Server, shots: str)
 }
 
 /// Waits until nothing is left to send. The status only starts to say "Saving" after 300 ms.
-priv fn wait_saved(mut t: Tab)
+fn wait_saved(mut t: Tab)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
 {
     std.time.sleep(std.time.millis(400))
@@ -331,7 +331,7 @@ priv fn test_missing(mut t: Tab, s: Server, shots: str)
     expect(labels_of(log, "pictures/003.jpg") == "Blue", "picture 3: ${labels_of(log, "pictures/003.jpg")}")?
 }
 
-priv fn keys(mut t: Tab, key: str, times: u64, shift: bool = false)
+fn keys(mut t: Tab, key: str, times: u64, shift: bool = false)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
 {
     for _i in 0..times { t.key(key, shift)? }
@@ -643,6 +643,8 @@ priv fn run_test(args: Args)
         "pictures" | "missing" | "boxes" => "target/pictures",
         "photos" => "target/photos",
         "spans" => "fixtures/interviews",
+        "clips" => "target/clips",
+        "whole" => "target/clips-whole",
         _ => "fixtures/messages",
     }
     let data = "${work}/data"
@@ -679,6 +681,8 @@ priv fn run_test(args: Args)
         "missing" => try test_missing(mut t, s, args.shots),
         "spans" => try test_spans(mut t, s, args.shots),
         "boxes" => try test_boxes(mut t, s, args.shots),
+        "clips" => try test_clips(mut t, s, args.shots),
+        "whole" => try test_whole(mut t, s, args.shots),
         _ => .Err(Failed { what: "there is no such test" }),
     }
     Server.stop(move s)

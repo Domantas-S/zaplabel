@@ -66,6 +66,17 @@ pub struct State {
     pub nudges: u64 = 0u64
     /// Arrow key presses in a row so fast that the key must be held.
     pub held: u64 = 0u64
+    /// The sound or video on screen.
+    pub clip: zap.core.Clip = zap.core.Clip {}
+    /// The text field has the focus, so letters are not hotkeys.
+    pub typing: bool = false
+    /// Words that were typed but not saved yet.
+    pub draft: Option<str> = .None
+    pub strokes: u64 = 0u64
+    /// How loud the shown part is, from 0 to 1000, and the address it came from.
+    pub wave: Vec<u64> = []
+    pub wave_of: str = ""
+    pub wave_asked: Option<u64> = .None
     pub seed: u64 = 0u64
     pub seq: u64 = 0u64
     pub dev: bool = false
@@ -104,6 +115,15 @@ pub enum Msg {
     Pull(web.PointerEvent)
     Up
     Stage(web.ResizeEvent)
+    /// Seconds forward, or back.
+    Seek(f64)
+    /// A press on the timeline, or a drag along it.
+    Track(web.PointerEvent, bool)
+    /// From the player.
+    Heard(str)
+    Typed(str)
+    Typing(bool)
+    StopTyping
     Review(zap.core.Only)
     Stamp(web.ClockEvent)
     Reply(u64, Result<web.Response, web.NetError>)
@@ -132,6 +152,7 @@ pub fn init(move p: Props) -> State {
     let dataset = start.dataset.clone()
     let s = State { session: zap.core.Session.new(move start), dataset, dev: p.dev }
     new_picker(mut s)
+    new_clip(mut s)
     s
 }
 
@@ -139,7 +160,7 @@ pub fn marks_spans(s: State) -> bool { s.session.project.task == .Spans }
 pub fn draws_boxes(s: State) -> bool { s.session.project.task == .Boxes }
 
 /// The chosen mark or box, as its place in the item's annotations.
-pub fn chosen(s: State) -> Option<u64> { if draws_boxes(s) { s.boxer.mark } else { s.pick.mark } }
+pub fn chosen(s: State) -> Option<u64> { if draws_boxes(s) { s.boxer.mark } else if marks_time(s) { s.clip.mark } else { s.pick.mark } }
 
 /// Starts with the whole picture when another one has come up.
 priv fn new_boxer(mut s: State) {
@@ -214,7 +235,7 @@ priv fn settle(mut s: State, mut c: web.Cmds<Msg>) {
     }
 }
 
-priv const TIMEOUT: std.time.Duration = std.time.seconds(5)
+const TIMEOUT: std.time.Duration = std.time.seconds(5)
 
 priv fn check_picture(at: u64, mut c: web.Cmds<Msg>) -> u64 {
     let req = web.Request { method: .Head, url: "/image/${at}" }
@@ -237,12 +258,13 @@ pub fn drawn_ahead(s: State, p: Picture) -> bool {
 /// Whether the user can see the current item, and so can label it.
 pub fn visible(s: State) -> bool {
     let .Some(l) = s.session.now() else { return false }
+    if !l.item.clip.is_empty() { return s.clip.at == s.session.at && s.clip.ready() }
     if l.item.image.is_empty() { return true }
     if picture(s, s.session.at) is .Some(p) { p.shown && !p.failed && (!draws_boxes(s) || s.boxer.lens.ready()) } else { false }
 }
 
 /// Queues an event. It is sent once the browser has said what time it is.
-priv fn save(mut s: State, move e: Option<zap.core.Event>, at: u64, mut c: web.Cmds<Msg>) {
+fn save(mut s: State, move e: Option<zap.core.Event>, at: u64, mut c: web.Cmds<Msg>) {
     let .Some(event) = move e else { return }
     s.seq += 1u64
     event.event_id = "${s.seed}-${s.seq}"
@@ -280,6 +302,7 @@ priv fn saved(mut s: State, ok: bool, mut c: web.Cmds<Msg>) {
 
 priv fn reply(mut s: State, id: u64, move r: Result<web.Response, web.NetError>, mut c: web.Cmds<Msg>) {
     if s.sending == .Some(id) { saved(mut s, r is .Ok(_), mut c); return }
+    if s.wave_asked == .Some(id) { got_wave(mut s, move r); return }
     if s.paging == .Some(id) {
         s.paging = .None
         let page: Option<Vec<zap.core.Loaded>> = match r {
@@ -311,10 +334,17 @@ priv fn act(mut s: State, a: zap.core.Action, mut c: web.Cmds<Msg>) {
         s.hint = "Label the new box first, or delete it"
         return
     }
+    if !s.clip.opened.is_empty() && (a == .Accept || a == .Next || a == .Previous) {
+        s.hint = "End ${s.clip.opened[0].label} first, or delete it"
+        return
+    }
     match a {
         .Accept => {
             if !visible(s) { c.skip_draw(); return }
-            if !s.session.can_accept() { s.hint = "Choose a label first, or skip"; return }
+            if !s.session.can_accept() {
+                s.hint = if s.session.project.labels.is_empty() { "Type what is said first, or skip" } else { "Choose a label first, or skip" }
+                return
+            }
             save(mut s, s.session.accept(), at, mut c)
         },
         .Next => s.session.next(),
@@ -323,21 +353,26 @@ priv fn act(mut s: State, a: zap.core.Action, mut c: web.Cmds<Msg>) {
             if s.boxer.unlabelled() { s.boxer.clear(); return }
             let e = s.session.undo()
             s.pick.mark = .None
+            s.clip.mark = .None
             s.boxer.clear()
             save(mut s, move e, s.session.at, mut c)
         },
         .Skip => save(mut s, s.session.skip(), at, mut c),
         .Flag => save(mut s, s.session.flag(), at, mut c),
-        .Retry => { try_again(mut s, mut c); retry_picture(mut s, mut c) },
+        .Retry => { try_again(mut s, mut c); retry_picture(mut s, mut c)
+            if s.clip.failed { s.clip = zap.core.Clip { at, jumps: s.clip.jumps + 1u64, loops: s.clip.loops, tries: s.clip.tries + 1u64 } }
+        },
         .NextMark => go_to_mark(mut s, false, mut c),
         .Delete => {
             if s.session.at_end() { c.skip_draw(); return }
             if s.boxer.unlabelled() { s.boxer.clear(); return }
             let .Some(i) = chosen(s) else {
-                s.hint = if draws_boxes(s) { "Choose a box first" } else { "Choose a marked text first" }
+                if s.clip.drop_opened() { return }
+                s.hint = if draws_boxes(s) { "Choose a box first" } else if marks_time(s) { "Choose a segment first" } else { "Choose a marked text first" }
                 return
             }
             s.pick.mark = .None
+            s.clip.mark = .None
             s.boxer.clear()
             let e = s.session.remove_mark(i)
             save(mut s, move e, at, mut c)
@@ -347,17 +382,32 @@ priv fn act(mut s: State, a: zap.core.Action, mut c: web.Cmds<Msg>) {
             s.pick.toggle_characters(l.item.text)
         },
         .NewBox => if visible(s) { s.boxer.add() } else { c.skip_draw() },
-        .ZoomIn => if visible(s) { s.boxer.zoom(marks(s), true) } else { c.skip_draw() },
-        .ZoomOut => if visible(s) { s.boxer.zoom(marks(s), false) } else { c.skip_draw() },
+        .ZoomIn | .ZoomOut => {
+            if !visible(s) { c.skip_draw(); return }
+            if marks_time(s) { s.clip.zoom_by(a == .ZoomIn) } else { s.boxer.zoom(marks(s), a == .ZoomIn) }
+        },
+        .Play => if visible(s) { s.clip.toggle_play(marks(s)) } else { c.skip_draw() },
+        .Loop => s.clip.loops = !s.clip.loops,
+        .Write => start_typing(mut s, mut c),
+        .SetStart => move_edge(mut s, false, mut c),
+        .SetEnd => move_edge(mut s, true, mut c),
         .Help => s.help = true,
-        .Close => if s.boxer.mark is .Some(_) || s.boxer.unlabelled() { s.boxer.clear() } else { s.session.only = .All },
+        .Close => {
+            if s.boxer.mark is .Some(_) || s.boxer.unlabelled() {
+                s.boxer.clear()
+            } else if s.clip.mark is .Some(_) {
+                s.clip.mark = .None
+            } else if !s.clip.drop_opened() {
+                s.session.only = .All
+            }
+        },
     }
 }
 
 priv fn go_to_mark(mut s: State, back: bool, mut c: web.Cmds<Msg>) {
     let all = marks(s)
     if all.is_empty() { s.hint = "Nothing is marked yet"; return }
-    if draws_boxes(s) { s.boxer.next(all, back) } else { s.pick.next_mark(all, back) }
+    if draws_boxes(s) { s.boxer.next(all, back) } else if marks_time(s) { s.clip.next_mark(all, back) } else { s.pick.next_mark(all, back) }
     show_cursor(mut c)
 }
 
@@ -382,7 +432,8 @@ priv fn retry_picture(mut s: State, mut c: web.Cmds<Msg>) {
 pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
     let at = s.session.at
     match msg {
-        .Do(_) | .Choose(_) | .Mark(_) | .PreviousMark | .Review(_) | .Down(_) | .Up | .Rested => {
+        .Do(_) | .Choose(_) | .Mark(_) | .PreviousMark | .Review(_) | .Down(_) | .Up | .Rested | .Track(_, _) | .StopTyping | .Typing(false) => {
+            keep_words(mut s, mut c)
             if msg is .Up { s.boxer.release(marks(s)) }
             place_box(mut s, mut c)
         },
@@ -402,7 +453,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         },
         .Word(i, extend) => { s.hint = ""; s.pick.select(i, extend) },
         .Mark(i) => { s.hint = ""; 
-            if draws_boxes(s) { s.boxer.choose(marks(s), i) } else { s.pick.choose_mark(marks(s), i) }
+            if draws_boxes(s) { s.boxer.choose(marks(s), i) } else if marks_time(s) { s.clip.choose(marks(s), i) } else { s.pick.choose_mark(marks(s), i) }
             show_cursor(mut c)
         },
         .PreviousMark => if s.help { c.skip_draw() } else { s.hint = ""; go_to_mark(mut s, true, mut c) },
@@ -413,6 +464,21 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             s.held += 1u64
             s.boxer.nudge(marks(s), dx, dy, nudge_by(s.held, s.boxer.lens.scale()), size)
         },
+        .Seek(by) => {
+            if s.help || !visible(s) { c.skip_draw(); return }
+            s.hint = ""
+            s.clip.jump(s.clip.time + by)
+        },
+        .Track(e, down) => {
+            if s.help || !visible(s) { c.skip_draw(); return }
+            s.hint = ""
+            if down { c.set_pointer_capture(.Select("#track"), e.pointer_id) }
+            press_time(mut s, e, down)
+        },
+        .Heard(text) => heard(mut s, text, mut c),
+        .Typed(words) => { s.draft = .Some(move words); s.strokes += 1u64 },
+        .Typing(on) => s.typing = on,
+        .StopTyping => stop_typing(mut s, mut c),
         .Released => { s.held = 0u64; c.skip_draw() },
         .Rested => {},
         .Down(e) => {
@@ -441,9 +507,10 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         .Choose(i) => {
             if s.recovering || s.help || !visible(s) { c.skip_draw(); return }
             s.hint = ""
+            if marks_time(s) { mark_time(mut s, i, mut c); return }
             if draws_boxes(s) && s.boxer.current(marks(s)) is .None { s.hint = "Draw or choose a box first"; return }
             let e = match s.session.project.task {
-                .Classify => s.session.choose(i),
+                .Classify | .Segments => s.session.choose(i),
                 .Spans => s.session.mark(mut s.pick, i),
                 .Boxes => s.session.label_box(mut s.boxer, i),
             }
@@ -489,6 +556,8 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
     }
     new_picker(mut s)
     new_boxer(mut s)
+    new_clip(mut s)
+    ask_wave(mut s, mut c)
     if s.session.at == at { return }
     settle(mut s, mut c)
     // This picture may have been measured while it was still the next one.
@@ -499,7 +568,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
 }
 
 pub fn listen(s: State, mut sub: web.Subs<Msg>) {
-    for h in s.session.project.keys.table(s.session.project.task) {
+    for h in s.session.project.keys.table(s.session.project) {
         let held = h.action == .Next || h.action == .Previous
         sub.shortcut(h.key, .Do(h.action), web.ShortcutOptions { repeat: held })
         // Some keyboards need Shift for signs such as `?`, and others do not.
@@ -527,13 +596,14 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
                 sub.shortcut("ArrowDown", .Arrow(0.0, 1.0, shift), o)
                 sub.shortcut("ArrowUp", .Arrow(0.0, -1.0, shift), o)
             }
-            // Plus without Shift, on keyboards where both are on one key.
-            if s.session.project.keys.zoom_in == "+" { sub.shortcut("=", .Do(.ZoomIn)) }
         }
-        if marks_spans(s) || draws_boxes(s) {
+        // Plus without Shift, on keyboards where both are on one key.
+        if (draws_boxes(s) || marks_time(s)) && s.session.project.keys.zoom_in == "+" { sub.shortcut("=", .Do(.ZoomIn)) }
+        if s.session.project.task != .Classify {
             sub.shortcut(s.session.project.keys.next_mark, .PreviousMark, web.ShortcutOptions { shift: true })
         }
     }
+    listen_clip(s, mut sub)
     if !s.pictures.is_empty() && visible(s) && s.warm != .Some(s.session.at) {
         sub.after("warm-${s.session.at}", std.time.millis(30), .Warm(s.session.at))
     }

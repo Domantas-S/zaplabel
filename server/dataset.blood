@@ -8,7 +8,7 @@ pub struct Dataset {
     pub dir: str
 }
 
-/// Every image and `.txt` file under `dir`, in path order. Hidden files and links are left out.
+/// Every image, sound, video and `.txt` file under `dir`, in path order. Hidden files and links are left out.
 priv fn scan(dir: str, inside: str, mut items: Vec<zap.core.Item>)
     needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed }
 {
@@ -22,6 +22,8 @@ priv fn scan(dir: str, inside: str, mut items: Vec<zap.core.Item>)
             .File => {
                 if zap.core.is_image(path) {
                     items.push(zap.core.Item { id: path.clone(), image: path })
+                } else if zap.core.is_sound(path) || zap.core.is_video(path) {
+                    items.push(zap.core.Item { id: path.clone(), clip: path })
                 } else if path.ends_with(".txt") {
                     let text = std.sys.Fs.read_text(std.path.join(dir, path))?
                     items.push(zap.core.Item { id: path, text })
@@ -54,6 +56,8 @@ pub fn load_dataset(folder: str) -> Dataset needs { std.sys.Fs } fails { zap.cor
         let project = zap.core.Project.parse(std.sys.Fs.read(std.path.join(dir, "zaplabel.json"))?)?
         let items = read_items(dir, project.items)?
         zap.core.check_items(items, project.task)?
+        for i in items { if !i.clip.is_empty() { project.clips = true } }
+        project.check_keys()?
         Dataset { project, items, dir }
     } catch {
         zap.core.Problem { text } => fail zap.core.Problem { text },

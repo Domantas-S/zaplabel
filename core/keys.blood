@@ -20,14 +20,23 @@ pub struct Keys {
     pub characters: str = "c"
     /// Only for boxes.
     pub new_box: str = "n"
+    /// For boxes, and for segments on the timeline.
     pub zoom_in: str = "+"
     pub zoom_out: str = "-"
+    /// For sounds and videos.
+    pub play: str = " "
+    pub loops: str = "l"
+    /// To type what is said.
+    pub write: str = "t"
+    /// Only for segments.
+    pub set_start: str = "i"
+    pub set_end: str = "o"
     pub help: str = "?"
     pub close: str = "Escape"
 }
 
 @derive(Copy, Eq, Show)
-pub enum Action { Accept, Next, Previous, Undo, Skip, Flag, Retry, NextMark, Delete, Characters, NewBox, ZoomIn, ZoomOut, Help, Close }
+pub enum Action { Accept, Next, Previous, Undo, Skip, Flag, Retry, NextMark, Delete, Characters, NewBox, ZoomIn, ZoomOut, Play, Loop, Write, SetStart, SetEnd, Help, Close }
 
 @derive(Eq, Show)
 pub struct Hotkey {
@@ -37,8 +46,9 @@ pub struct Hotkey {
     pub what: str
 }
 
-/// The hotkeys that do something in `task`.
-pub fn Keys.table(k: Keys, task: Task) -> Vec<Hotkey> {
+/// The hotkeys that do something in project `p`.
+pub fn Keys.table(k: Keys, p: Project) -> Vec<Hotkey> {
+    let task = p.task
     let t: Vec<Hotkey> = [
         Hotkey { action: .Accept, key: k.accept.clone(), what: "Accept and go to the next item" },
         Hotkey { action: .Next, key: k.next.clone(), what: "Next item" },
@@ -60,6 +70,19 @@ pub fn Keys.table(k: Keys, task: Task) -> Vec<Hotkey> {
         t.push(Hotkey { action: .Delete, key: k.delete.clone(), what: "Delete the box" })
         t.push(Hotkey { action: .NewBox, key: k.new_box.clone(), what: "Add a box in the middle" })
         t.push(Hotkey { action: .ZoomIn, key: k.zoom_in.clone(), what: "Zoom in" })
+        t.push(Hotkey { action: .ZoomOut, key: k.zoom_out.clone(), what: "Zoom out" })
+    }
+    if p.clips {
+        t.push(Hotkey { action: .Play, key: k.play.clone(), what: "Play or pause" })
+        t.push(Hotkey { action: .Loop, key: k.loops.clone(), what: if task == .Segments { "Repeat the chosen segment, or everything" } else { "Repeat" } })
+        if p.transcribe { t.push(Hotkey { action: .Write, key: k.write.clone(), what: "Type what is said" }) }
+    }
+    if task == .Segments {
+        t.push(Hotkey { action: .NextMark, key: k.next_mark.clone(), what: "Go to the next segment" })
+        t.push(Hotkey { action: .Delete, key: k.delete.clone(), what: "Delete the segment" })
+        t.push(Hotkey { action: .SetStart, key: k.set_start.clone(), what: "Start the chosen segment here" })
+        t.push(Hotkey { action: .SetEnd, key: k.set_end.clone(), what: "End the chosen segment here" })
+        t.push(Hotkey { action: .ZoomIn, key: k.zoom_in.clone(), what: "Zoom in on the timeline" })
         t.push(Hotkey { action: .ZoomOut, key: k.zoom_out.clone(), what: "Zoom out" })
     }
     t

@@ -154,7 +154,7 @@ test "the overlay lists every hotkey and label" {
     assert !t.render_html().contains("Every item")
     t.shortcut("?", shift: true)
     let html = t.render_html()
-    for h in t.state().session.project.keys.table(.Classify) {
+    for h in t.state().session.project.keys.table(t.state().session.project) {
         assert html.contains(">${zap.core.key_name(h.key)}<") && html.contains(h.what)
     }
     assert html.contains(">A<") && html.contains(">B<")
@@ -257,4 +257,81 @@ test "arrow keys speed up only while held" {
     assert nudge_by(1u64, 0.25) == 1.0 && nudge_by(5u64, 0.25) == 1.0
     assert nudge_by(7u64, 0.25) == 8.0 && nudge_by(7u64, 3.0) == 2.0
     assert nudge_by(500u64, 1.0) == 24.0
+}
+
+priv fn clips(task: zap.core.Task) -> State {
+    let labels: Vec<zap.core.Label> = [zap.core.Label { name: "A", key: "1" }, zap.core.Label { name: "B", key: "2" }]
+    let items: Vec<zap.core.Loaded> = [zap.core.Loaded { item: zap.core.Item { id: "i${i}", clip: "c${i}.wav" } } for i in 0..3u64]
+    let project = zap.core.Project { name: "t", task, transcribe: true, clips: true, labels }
+    init(Props { start: std.json.encode(zap.core.Start { project, dataset: "d", marks: "...", items }) })
+}
+
+/// What the browser says about the clip on screen.
+priv fn hear(mut s: State, text: str, mut c: web.Cmds<Msg>) { on(mut s, .Heard("${text} ${s.clip.jumps}"), mut c) }
+
+test "a clip can be labelled only once it can be played" {
+    let s = clips(.Segments)
+    let c = web.Cmds.new<Msg>()
+    on(mut s, .Choose(0u64), mut c)
+    on(mut s, .Do(.Play), mut c)
+    assert s.clip.opened.is_empty() && !s.clip.playing
+    hear(mut s, "0 40 -", mut c)
+    on(mut s, .Choose(0u64), mut c)
+    assert s.clip.opened.len() == 1u64 && s.queue.is_empty()
+    // An open segment is never left behind.
+    on(mut s, .Do(.Accept), mut c)
+    assert s.session.at == 0u64 && s.hint == "End A first, or delete it"
+    on(mut s, .Seek(1.0), mut c)
+    on(mut s, .Choose(0u64), mut c)
+    on(mut s, .Do(.Accept), mut c)
+    assert s.session.at == 1u64 && s.queue.len() == 2u64
+    // The next clip starts from nothing, and late news about the last one is ignored.
+    on(mut s, .Heard("9 40 - 1"), mut c)
+    assert s.clip.time == 0.0 && !s.clip.ready()
+}
+
+test "the edges of a segment move to the current time" {
+    let s = clips(.Segments)
+    let c = web.Cmds.new<Msg>()
+    hear(mut s, "0 40 -", mut c)
+    on(mut s, .Do(.SetEnd), mut c)
+    assert s.hint == "Choose a segment first"
+    on(mut s, .Choose(0u64), mut c)
+    on(mut s, .Seek(5.0), mut c)
+    on(mut s, .Choose(0u64), mut c)
+    on(mut s, .Do(.NextMark), mut c)
+    on(mut s, .Seek(2.0), mut c)
+    on(mut s, .Do(.SetStart), mut c)
+    on(mut s, .Seek(1.0), mut c)
+    on(mut s, .Do(.SetEnd), mut c)
+    let all = marks(s)
+    assert zap.core.segment_of(all[0]) == .Some(zap.core.Stretch { start: 2.0, end: 3.0 })
+    on(mut s, .Do(.Undo), mut c)
+    let before = marks(s)
+    assert zap.core.segment_of(before[0]) == .Some(zap.core.Stretch { start: 2.0, end: 5.0 })
+}
+
+test "typed words are saved before anything else happens" {
+    let s = clips(.Classify)
+    let c = web.Cmds.new<Msg>()
+    hear(mut s, "0 40 -", mut c)
+    on(mut s, .Choose(1u64), mut c)
+    on(mut s, .Typed("Hel"), mut c)
+    on(mut s, .Typed("Hello"), mut c)
+    assert s.queue.len() == 1u64
+    on(mut s, .Do(.Accept), mut c)
+    assert s.session.at == 1u64 && s.draft is .None && s.queue.len() == 3u64
+    assert s.queue[1].at == 0u64 && zap.core.words_of(s.queue[1].event.annotations, .None) == "Hello"
+    assert zap.core.words_of(s.queue[2].event.annotations, .None) == "Hello"
+}
+
+test "a broken clip can be tried again" {
+    let s = clips(.Segments)
+    let c = web.Cmds.new<Msg>()
+    hear(mut s, "0 0 error", mut c)
+    assert s.clip.failed && !visible(s)
+    on(mut s, .Do(.Retry), mut c)
+    assert !s.clip.failed && s.clip.tries == 1u64
+    hear(mut s, "0 40 -", mut c)
+    assert visible(s)
 }
