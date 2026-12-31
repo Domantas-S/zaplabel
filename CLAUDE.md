@@ -68,6 +68,7 @@ Approved in step 2: [Zaplabel labelling screens](https://claude.ai/artifact/6Hgm
 | plum | `#7D3A93` / `#ECD6F3` | `#DCA6EE` / `#4C2A59` | label colour: line / fill |
 
 - Keep yellow for the uses above, never as a label colour. Boxes on pictures use the light line colours in both themes, with a white outer edge.
+- Labels take the four colours in turn: the fifth is blue again.
 - Never rely on colour alone: every span, box and segment also shows or is listed with its label name.
 - **Type:** IBM Plex Sans, plus IBM Plex Sans Arabic. IBM Plex Mono for keys, times, counts, coordinates and file names. Serve the fonts from `public/`, never from Google, so the tool works offline.
 - **Sizes:** 30/1.5 text to classify (23 for longer texts, 16 for very long ones), 23/2.15 text with spans, 20 transcript, 16 labels, 14 everything else, 13 rail headings, 12 small keycaps. Weights 400, 500, 600.

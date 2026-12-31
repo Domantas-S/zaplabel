@@ -10,7 +10,7 @@ Update this file whenever a decision changes, so new sessions start with the rig
 - [x] 1. Risk test
 - [x] 2. Design
 - [x] 3. Classification (text and image)
-- [ ] 4. Text spans
+- [x] 4. Text spans
 - [ ] 5. Image regions
 - [ ] 6. Audio and video segments
 - [ ] 7. Export and model suggestions
@@ -73,7 +73,7 @@ blood build zap.e2e.main -o target/zaplabel-e2e
 target/zaplabel-e2e --test keys --chrome PATH_TO_CHROMIUM
 ```
 
-Tests: `keys`, `offline`, `closed`, `missing`, `text`, `pictures`, `photos`. The last three measure speed, so run them one at a time with nothing else running. Build the app first. Screenshots go to `target/e2e/`.
+Tests: `keys`, `offline`, `closed`, `missing`, `spans`, `text`, `pictures`, `photos`. The last three measure speed, so run them one at a time with nothing else running. Build the app first. Screenshots go to `target/e2e/`.
 
 Needs `wasm-ld` on the PATH (Ubuntu: `lld-18`, linked as `wasm-ld`). In a Codespace, Blood may refuse `/tmp/blood-locks-<uid>` because of an inherited ACL. Fix: `sudo apt-get install acl && setfacl -b -k /tmp/blood-locks-$(id -u)`.
 
@@ -99,6 +99,7 @@ A project config lists the primitives in use, their labels, and the hotkey for e
 {"name":"support-messages","items":"items.jsonl","question":"Topic","multi":false,"labels":[{"name":"Billing"},{"name":"Delivery","key":"d"}],"keys":{"skip":"s"}}
 ```
 
+- `task` is `classify` (the default) for labels on the whole item, or `spans` for marks in a text.
 - `items` is a JSONL or CSV file with one row per item: `id`, and `text` or `image` (a path inside the folder). Without `items`, every image and `.txt` file in the folder is an item, and its path is its ID.
 - Every item needs a stable ID that does not depend on its position.
 - Label keys are `1` to `9` unless given. `keys` changes the hotkeys for actions. Two uses of one key are refused.
@@ -109,7 +110,11 @@ A project config lists the primitives in use, their labels, and the hotkey for e
 {"event_id":"c1f0...","type":"save","item_id":"doc-42","time":"2026-12-31T10:00:00Z","status":"done","flagged":false,"annotations":[{"kind":"choice","label":"Billing"}]}
 ```
 
-`type` says what the user did: `draft`, `save`, `skip`, `flag`, `unflag` or `undo`. `status` is `open`, `done` or `skipped`. A draft is a label that was chosen but not accepted yet.
+`type` says what the user did: `draft`, `save`, `skip`, `flag`, `unflag` or `undo`. `status` is `open`, `done` or `skipped`. A draft is a label that was chosen but not accepted yet. A span looks like this:
+
+```json
+{"kind":"span","label":"Person","start":0,"end":13,"quote":"Zoë Lindqvist"}
+```
 
 Rules:
 
@@ -140,7 +145,8 @@ Rules:
 | `X` | Skip |
 | `F` | Flag for review |
 | `Space` | Play or pause media |
-| `Tab` | Cycle through regions or spans |
+| `Tab` | Next region or span; with `Shift`, the previous one |
+| `C` | Select text by character or by word |
 | `Backspace` | Delete the selected region or span |
 | `+` / `-` | Zoom in / out |
 | `S` | Change playback speed |
@@ -279,6 +285,19 @@ The step 1 test screens are gone. Their code for word selection, boxes, audio sl
 Words are separate elements. Move the word cursor with the arrow keys, extend with `Shift`, then press a label key. Dragging across words also works. Allow overlapping spans, and delete or relabel by keyboard. Add a character mode for partial words and for languages without spaces.
 
 **Done when:** offsets round-trip correctly for emoji, accents and right-to-left text.
+
+**Result:** done. The browser test marks English, Arabic, Hebrew and Chinese text, a family emoji and a two-part accent. Python cut every saved span out of the text at its offsets and got the stored quote.
+
+- Punctuation at the edge of a word is left out, so "Oslo," gives "Oslo". This also turns "U.S." into "U.S"; character mode can add the last dot.
+- Character mode moves by what a reader sees as one character, so an emoji family is never cut in two.
+- In a right-to-left line, `←` moves forwards. The first letter of a line decides its direction.
+- A new mark stays chosen, so another label key corrects it. To put two labels on the same words, select them again first.
+- A mark's edges cannot be moved. Delete it and mark the text again.
+- `Up` and `Down` scroll the page. They cannot move the cursor by a line, because `blood-web` does not say where lines break.
+- If the text was edited after it was marked, the mark is not drawn. It stays in the list with a warning.
+- Overlapping marks get up to three lines under the text. More than that share the lowest one.
+
+Not tested: touch, Firefox, Safari.
 
 ### 5. Image regions
 

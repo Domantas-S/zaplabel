@@ -12,6 +12,8 @@
   --ground: #EEF0F0; --surface: #FFFFFF; --ink: #16191A; --muted: #555C5F; --line: #D2D7D8; --cell: #C3C9CB;
   --key: #FFC61A; --key-ink: #16191A; --key-edge: #C99400; --bad: #B3261E; --bad-ground: #FBE4E1;
   --focus: #2F62C9; --scrim: rgb(22 25 26 / .45);
+  --blue: #2F62C9; --blue-fill: #D3E1FF; --orange: #A85200; --orange-fill: #FFDFC2;
+  --teal: #0B6F66; --teal-fill: #C6ECE6; --plum: #7D3A93; --plum-fill: #ECD6F3;
   --sans: Plex, "Plex Arabic", system-ui, sans-serif;
   --mono: "Plex Mono", ui-monospace, monospace;
   --top: 86px;
@@ -20,6 +22,8 @@
   :root {
     --ground: #131516; --surface: #1D2022; --ink: #ECEFEF; --muted: #A0A8AB; --line: #34393C; --cell: #454C50;
     --bad: #FF9A8C; --bad-ground: #43201C; --focus: #8DB2FF; --scrim: rgb(0 0 0 / .62);
+    --blue: #8DB2FF; --blue-fill: #22396A; --orange: #FFB273; --orange-fill: #5A3512;
+    --teal: #6FD6C9; --teal-fill: #114843; --plum: #DCA6EE; --plum-fill: #4C2A59;
   }
 }
 
@@ -61,6 +65,32 @@ article { width: 100%; max-width: 720px; font-size: 30px; line-height: 1.5; whit
 article.medium { font-size: 23px; }
 article.long { font-size: 16px; }
 
+/* Text with marks. Nothing here changes the width of a word, so moving the cursor never moves the text. */
+article.spans { max-width: 760px; font-size: 23px; line-height: 2.15; user-select: none; -webkit-user-select: none; cursor: text; }
+.spans p { margin-bottom: 20px; }
+.spans p:last-child { margin-bottom: 0; }
+.blue { --line-colour: var(--blue); --fill: var(--blue-fill); }
+.orange { --line-colour: var(--orange); --fill: var(--orange-fill); }
+.teal { --line-colour: var(--teal); --fill: var(--teal-fill); }
+.plum { --line-colour: var(--plum); --fill: var(--plum-fill); }
+/* The fill, and up to three lines under it for marks that overlap. */
+.band {
+  --l0: transparent; --l1: transparent; --l2: transparent; padding-bottom: 12px;
+  background:
+    linear-gradient(var(--l0) 0 0) 0 calc(100% - 9px) / 100% 3px no-repeat,
+    linear-gradient(var(--l1) 0 0) 0 calc(100% - 4.5px) / 100% 3px no-repeat,
+    linear-gradient(var(--l2) 0 0) 0 100% / 100% 3px no-repeat,
+    linear-gradient(var(--fill) 0 0) 0 0 / 100% calc(100% - 12px) no-repeat;
+}
+.blue-0 { --l0: var(--blue); } .orange-0 { --l0: var(--orange); } .teal-0 { --l0: var(--teal); } .plum-0 { --l0: var(--plum); }
+.blue-1 { --l1: var(--blue); } .orange-1 { --l1: var(--orange); } .teal-1 { --l1: var(--teal); } .plum-1 { --l1: var(--plum); }
+.blue-2 { --l2: var(--blue); } .orange-2 { --l2: var(--orange); } .teal-2 { --l2: var(--teal); } .plum-2 { --l2: var(--plum); }
+.sel { color: var(--key-ink); }
+.sel:not(.band) { background: var(--key); }
+.sel.band { --fill: var(--key); }
+.cur { outline: 2px solid var(--ink); outline-offset: 1px; border-radius: 2px; scroll-margin: calc(var(--top) + 24px) 0 60px; }
+.tag { margin-inline-start: 4px; font: 600 12px/1 var(--mono); color: var(--line-colour); white-space: nowrap; unicode-bidi: isolate; }
+
 .rail {
   position: sticky; top: var(--top); flex: 0 0 264px; height: calc(100vh - var(--top)); overflow-y: auto;
   display: flex; flex-direction: column; gap: 8px; padding: 16px 16px 20px; border-left: 1px solid var(--line);
@@ -72,12 +102,24 @@ article.long { font-size: 16px; }
 }
 .label.on { border-color: var(--ink); background: var(--surface); font-weight: 600; }
 .label span { min-width: 0; overflow-wrap: anywhere; }
+.rail .two-lines { min-height: 37px; }
+.swatch { flex: none; width: 12px; height: 12px; border-radius: 3px; background: var(--line-colour); }
+.rail .marks-title { margin-top: 8px; }
+.marks { flex: 0 1 auto; min-height: 92px; overflow-y: auto; }
+.mark {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; width: 100%; min-height: 44px; padding: 6px 10px;
+  border: 2px solid transparent; border-radius: 10px; background: none; font-weight: 500; line-height: 1.35; text-align: start;
+}
+.mark.on { border-color: var(--ink); background: var(--surface); }
+.mark .quote { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mark .name { color: var(--muted); }
+.mark .moved { flex-basis: 100%; color: var(--bad); }
 button:disabled { color: var(--muted); cursor: default; }
 .action {
   display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px; border: 0; border-radius: 8px;
   background: none; font-weight: 500; line-height: 1.2;
 }
-@media (hover: hover) { .label:enabled:hover, .action:hover { background: var(--surface); } }
+@media (hover: hover) { .label:enabled:hover, .mark:hover, .action:hover { background: var(--surface); } }
 .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: auto; padding-top: 16px; border-top: 1px solid var(--line); }
 
 /* Pictures. The coming ones are in the page already: hidden, or drawn behind the cover. */
@@ -124,7 +166,8 @@ button:disabled { color: var(--muted); cursor: default; }
 .keys h3 { margin-bottom: 6px; font: 600 14px/1.4 var(--sans); }
 .keys dl { margin-bottom: 22px; }
 .keys dl div { display: flex; align-items: center; gap: 12px; min-height: 34px; }
-.keys dt { flex: none; width: 72px; }
+.keys dt { display: flex; gap: 4px; flex: none; min-width: 72px; }
+.keys section:last-child dt { min-width: 126px; }
 .keys-columns { display: flex; flex-wrap: wrap; gap: 0 40px; }
 .keys-columns section { flex: 1 1 340px; }
 

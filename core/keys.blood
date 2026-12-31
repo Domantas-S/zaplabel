@@ -13,12 +13,16 @@ pub struct Keys {
     pub skip: str = "x"
     pub flag: str = "f"
     pub retry: str = "r"
+    /// These three are only for texts with spans.
+    pub next_mark: str = "Tab"
+    pub delete: str = "Backspace"
+    pub characters: str = "c"
     pub help: str = "?"
     pub close: str = "Escape"
 }
 
 @derive(Copy, Eq, Show)
-pub enum Action { Accept, Next, Previous, Undo, Skip, Flag, Retry, Help, Close }
+pub enum Action { Accept, Next, Previous, Undo, Skip, Flag, Retry, NextMark, Delete, Characters, Help, Close }
 
 @derive(Eq, Show)
 pub struct Hotkey {
@@ -28,8 +32,9 @@ pub struct Hotkey {
     pub what: str
 }
 
-pub fn Keys.table(k: Keys) -> Vec<Hotkey> {
-    [
+/// The hotkeys that do something in `task`.
+pub fn Keys.table(k: Keys, task: Task) -> Vec<Hotkey> {
+    let t: Vec<Hotkey> = [
         Hotkey { action: .Accept, key: k.accept.clone(), what: "Accept and go to the next item" },
         Hotkey { action: .Next, key: k.next.clone(), what: "Next item" },
         Hotkey { action: .Previous, key: k.previous.clone(), what: "Previous item" },
@@ -40,6 +45,12 @@ pub fn Keys.table(k: Keys) -> Vec<Hotkey> {
         Hotkey { action: .Help, key: k.help.clone(), what: "Show or hide this list" },
         Hotkey { action: .Close, key: k.close.clone(), what: "Close this list, or stop reviewing" },
     ]
+    if task == .Spans {
+        t.push(Hotkey { action: .NextMark, key: k.next_mark.clone(), what: "Go to the next marked text" })
+        t.push(Hotkey { action: .Delete, key: k.delete.clone(), what: "Delete the marked text" })
+        t.push(Hotkey { action: .Characters, key: k.characters.clone(), what: "Select by character, or by word again" })
+    }
+    t
 }
 
 /// The name printed on a keycap.
@@ -47,6 +58,7 @@ pub fn key_name(key: str) -> str {
     match key {
         "Escape" => "Esc",
         " " => "Space",
+        "Backspace" => "Bksp",
         "ArrowLeft" => "←",
         "ArrowRight" => "→",
         "ArrowUp" => "↑",

@@ -53,7 +53,7 @@ pub fn load_dataset(folder: str) -> Dataset needs { std.sys.Fs } fails { zap.cor
         let dir = std.sys.Fs.resolve(folder)?
         let project = zap.core.Project.parse(std.sys.Fs.read(std.path.join(dir, "zaplabel.json"))?)?
         let items = read_items(dir, project.items)?
-        zap.core.check_items(items)?
+        zap.core.check_items(items, project.task)?
         Dataset { project, items, dir }
     } catch {
         zap.core.Problem { text } => fail zap.core.Problem { text },

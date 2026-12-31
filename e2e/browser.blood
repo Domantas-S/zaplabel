@@ -141,6 +141,16 @@ pub fn Tab.click(mut t: Tab, x: u64, y: u64)
     }
 }
 
+/// Presses the mouse at one place, and lets go at another.
+pub fn Tab.drag(mut t: Tab, from: (u64, u64), to: (u64, u64))
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    for step in [("mousePressed", from, 1u64), ("mouseMoved", to, 1u64), ("mouseReleased", to, 0u64)] {
+        let (kind, at, held) = step
+        let _ = t.call("Input.dispatchMouseEvent", "{\"type\":\"${kind}\",\"x\":${at.0},\"y\":${at.1},\"button\":\"left\",\"buttons\":${held},\"clickCount\":1}")?
+    }
+}
+
 /// Saves a picture of the page, in the light or dark theme.
 pub fn Tab.shot(mut t: Tab, path: str, theme: str = "light")
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, tls.Tls } fails { Failed }

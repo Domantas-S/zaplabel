@@ -22,7 +22,7 @@ priv fn plain_button(mut v: web.View<Msg>, key: str, class: str, move msg: Msg, 
 }
 
 priv fn action_button(mut v: web.View<Msg>, s: State, a: zap.core.Action, text: str) {
-    for h in s.session.project.keys.table() {
+    for h in s.session.project.keys.table(s.session.project.task) {
         if h.action != a { continue }
         plain_button(mut v, "do-${text}", "action", .Do(a), false) { v =>
             cap(mut v, h.key)
@@ -71,9 +71,9 @@ priv fn draw_status(s: State, mut v: web.View<Msg>) {
             v.text("${s.queue.len()} unsaved, trying again")
         } else if s.recovering {
             v.text("Saving labels from last time")
-        } else if s.hint {
+        } else if !s.hint.is_empty() {
             v.class("hint")
-            v.text("Choose a label first, or skip")
+            v.text(s.hint)
         } else if s.session.only != .All {
             let what = match s.session.only { .Flagged => "flagged", .Skipped => "skipped", _ => "unfinished" }
             v.text("Going through ${what} items. ")
@@ -157,6 +157,114 @@ priv fn draw_text(at: u64, text: str, mut v: web.View<Msg>) {
     }
 }
 
+const TINTS: [str; 4] = ["blue", "orange", "teal", "plum"]
+
+/// The colour of a label. There are four, so the name is always shown too.
+priv fn tint(s: State, name: str) -> str {
+    let i = s.session.project.labels.find_index { l => l.name == name } ?? 0u64
+    TINTS[i % 4u64].clone()
+}
+
+/// A mark as drawn in the text.
+struct Band { start: u64, end: u64, name: str, tint: str, lane: u64 }
+
+priv fn bands(s: State, text: str) -> Vec<Band> {
+    let fits = [a.clone() for a in marks(s) if zap.core.still_fits(text, a)]
+    let lanes = zap.core.lanes(fits)
+    let out: Vec<Band> = []
+    for i in 0..fits.len() {
+        let .Some(r) = zap.core.range_of(fits[i]) else { continue }
+        // There is room for three lines. More of them share the lowest one, and still show their names.
+        out.push(Band { start: r.start, end: r.end, name: fits[i].label.clone(), tint: tint(s, fits[i].label), lane: std.num.min(lanes[i], 2u64) })
+    }
+    out.sort_by { a, b => a.lane.cmp(b.lane) }
+    out
+}
+
+/// Changes when the line looks different, so the others are not drawn again.
+priv fn line_rev(s: State, p: zap.core.Para, sel: zap.core.Range, all: [Band]) -> u64 {
+    let look = "${s.session.at} ${s.pick.characters}"
+    if sel.start < p.end && sel.end > p.start { look.push(" ${sel.start} ${sel.end} ${s.pick.head}") }
+    for b in all { if b.start < p.end && b.end > p.start { look.push(" ${b.start} ${b.end} ${b.lane} ${b.tint} ${b.name}") } }
+    std.num.max(std.hash.xxh64(std.bytes.of_str(look), 0u64), 1u64)
+}
+
+priv fn draw_line(s: State, text: str, p: zap.core.Para, sel: zap.core.Range, all: [Band], mut v: web.View<Msg>) {
+    let cuts: Vec<u64> = []
+    for b in all { cuts.push(b.start); cuts.push(b.end) }
+    v.el("p", dir: if p.rtl { .Rtl } else { .Ltr }) { v =>
+        for piece in zap.core.pieces(text, p, s.pick.words, cuts) {
+            v.span { v =>
+                let filled = false
+                for b in all {
+                    if b.start > piece.start || b.end < piece.end { continue }
+                    if !filled { v.class("band"); v.class(b.tint); filled = true }
+                    v.class("${b.tint}-${b.lane}")
+                }
+                if piece.start >= sel.start && piece.end <= sel.end { v.class("sel") }
+                if piece.word is .Some(i) {
+                    if i == s.pick.head { v.class("cur") }
+                    v.on(web.POINTER_DOWN, web.Listen { prevent: true }) { e => if e.button == 0u8 { .Some(.Word(i, e.shift)) } else { .None } }
+                    v.on(web.POINTER_ENTER) { e => if e.buttons == 1u16 { .Some(.Word(i, true)) } else { .None } }
+                }
+                v.text(piece.text)
+            }
+            for b in all {
+                if b.end != piece.end { continue }
+                v.span(class: "tag") { v => v.class(b.tint); v.text(b.name) }
+            }
+        }
+    }
+}
+
+/// A text whose words can be selected and marked.
+priv fn draw_spans(s: State, text: str, mut v: web.View<Msg>) {
+    let sel = s.pick.selection()
+    let all = bands(s, text)
+    let key = "spans-${s.session.at}"
+    v.el("article", key: key, class: "spans") { v =>
+        for i in 0..s.pick.paras.len() {
+            let p = s.pick.paras[i]
+            v.memo(i + 1u64, line_rev(s, p, sel, all)) { v => draw_line(s, text, p, sel, all, mut v) }
+        }
+    }
+}
+
+priv fn selection_text(s: State) -> str {
+    let n = s.pick.size()
+    if n == 0u64 { return "There is no text to select" }
+    let all = marks(s)
+    if s.pick.mark is .Some(i) && i < all.len() { return "${all[i].label} chosen. Press a key to change its label" }
+    let what = if s.pick.characters { "character" } else { "word" }
+    if n == 1u64 { "1 ${what} selected. Press a key to label it" } else { "${n} ${what}s selected. Press a key to label them" }
+}
+
+/// Every mark on the item, in reading order.
+priv fn draw_marks(s: State, mut v: web.View<Msg>) {
+    let all = marks(s)
+    if all.is_empty() { return }
+    let .Some(l) = s.session.now() else { return }
+    v.h2(class: "marks-title") { v =>
+        v.text("${all.len()} on this item. ")
+        cap(mut v, s.session.project.keys.next_mark)
+        v.text(" goes through")
+    }
+    v.div(class: "marks") { v =>
+        for i in 0..all.len() {
+            let a = all[i]
+            let fits = zap.core.still_fits(l.item.text, a)
+            plain_button(mut v, "mark-${i}", "mark", .Mark(i), false) { v =>
+                if s.pick.mark == .Some(i) { v.class("on") }
+                v.aria(.Pressed(s.pick.mark == .Some(i)))
+                v.span(class: "swatch") { v => v.class(tint(s, a.label)) }
+                v.el("span", class: "quote", dir: .Auto) { v => v.text(a.quote ?? "") }
+                v.span(class: "name") { v => v.text(a.label) }
+                if !fits { v.span(class: "moved") { v => v.text("The text has changed since") } }
+            }
+        }
+    }
+}
+
 priv fn draw_end(s: State, mut v: web.View<Msg>) {
     let t = s.session.totals()
     v.div(class: "end") { v =>
@@ -194,13 +302,22 @@ priv fn draw_unsaved(s: State, mut v: web.View<Msg>) {
     }
 }
 
+/// The label of the chosen mark, or nothing.
+priv fn chosen_label(s: State) -> str {
+    let .Some(i) = s.pick.mark else { return "" }
+    let all = marks(s)
+    if i < all.len() { all[i].label.clone() } else { "" }
+}
+
 priv fn draw_label(s: State, mut v: web.View<Msg>, i: u64, off: bool) {
     let l = s.session.project.labels[i]
-    let on = s.session.has_label(l.name)
+    let spans = marks_spans(s)
+    let on = if spans { chosen_label(s) == l.name } else { s.session.has_label(l.name) }
     plain_button(mut v, "label-${i}", "label", .Choose(i), off) { v =>
         if on { v.class("on") }
         v.aria(.Pressed(on))
         cap(mut v, l.key, on, true)
+        if spans { v.span(class: "swatch") { v => v.class(tint(s, l.name)) } }
         v.span { v => v.text(l.name) }
     }
 }
@@ -228,17 +345,35 @@ priv fn draw_rail(s: State, mut v: web.View<Msg>) {
         }
         let off = !visible(s)
         let project = s.session.project
-        v.h2 { v => v.text(if project.multi { "${project.question}, choose all that apply" } else { project.question.clone() }) }
+        let spans = marks_spans(s)
+        v.h2 { v =>
+            if spans { v.class("two-lines") }
+            v.text(if spans { selection_text(s) } else if project.multi { "${project.question}, choose all that apply" } else { project.question.clone() })
+        }
         for i in 0..project.labels.len() { draw_label(s, mut v, i, off) }
+        if spans { draw_marks(s, mut v) }
         v.div(class: "actions") { v =>
             action_button(mut v, s, .Accept, "Next")
             action_button(mut v, s, .Undo, "Undo")
             action_button(mut v, s, .Skip, "Skip")
             let flagged = zap.core.is_flagged(s.session.marks[s.session.at])
             action_button(mut v, s, .Flag, if flagged { "Unflag" } else { "Flag" })
+            if spans {
+                action_button(mut v, s, .Delete, "Delete")
+                action_button(mut v, s, .Characters, if s.pick.characters { "Words" } else { "Characters" })
+            }
         }
     }
 }
+
+priv fn draw_help_row(mut v: web.View<Msg>, keys: [str], what: str) {
+    v.div { v =>
+        v.dt { v => for k in keys { cap(mut v, k) } }
+        v.dd { v => v.text(what) }
+    }
+}
+
+priv fn is_for_spans(a: zap.core.Action) -> bool { a == .NextMark || a == .Delete || a == .Characters }
 
 priv fn draw_help(s: State, mut v: web.View<Msg>) {
     v.div(class: "scrim", key: "help-list") { v =>
@@ -255,31 +390,31 @@ priv fn draw_help(s: State, mut v: web.View<Msg>) {
                 v.section { v =>
                     v.h3 { v => v.text("Every item") }
                     v.dl { v =>
-                        for h in s.session.project.keys.table() {
-                            v.div { v =>
-                                v.dt { v => cap(mut v, h.key) }
-                                v.dd { v => v.text(h.what) }
-                            }
+                        for h in s.session.project.keys.table(s.session.project.task) {
+                            if !is_for_spans(h.action) { draw_help_row(mut v, [h.key.clone()], h.what) }
                         }
                     }
                 }
                 v.section { v =>
                     v.h3 { v => v.text("Labels") }
                     v.dl { v =>
-                        for l in s.session.project.labels {
-                            v.div { v =>
-                                v.dt { v => cap(mut v, l.key) }
-                                v.dd { v => v.text(l.name) }
+                        for l in s.session.project.labels { draw_help_row(mut v, [l.key.clone()], l.name) }
+                    }
+                    if marks_spans(s) {
+                        v.h3 { v => v.text("Marking text") }
+                        v.dl { v =>
+                            draw_help_row(mut v, ["ArrowLeft", "ArrowRight"], "Move the cursor")
+                            draw_help_row(mut v, ["Shift", "ArrowLeft", "ArrowRight"], "Select more or less")
+                            for h in s.session.project.keys.table(.Spans) {
+                                if is_for_spans(h.action) { draw_help_row(mut v, [h.key.clone()], h.what) }
                             }
+                            draw_help_row(mut v, ["Shift", s.session.project.keys.next_mark.clone()], "Go to the previous marked text")
                         }
                     }
                     v.h3 { v => v.text("At the end") }
                     v.dl { v =>
                         for r in [("1", "Review flagged items"), ("2", "Go to skipped items"), ("3", "Go to unfinished items")] {
-                            v.div { v =>
-                                v.dt { v => cap(mut v, r.0) }
-                                v.dd { v => v.text(r.1) }
-                            }
+                            draw_help_row(mut v, [r.0.clone()], r.1)
                         }
                     }
                 }
@@ -312,7 +447,11 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                 if s.session.at_end() {
                     draw_end(s, mut v)
                 } else if s.session.now() is .Some(l) {
-                    if l.item.image.is_empty() { draw_text(s.session.at, l.item.text, mut v) }
+                    if marks_spans(s) {
+                        draw_spans(s, l.item.text, mut v)
+                    } else if l.item.image.is_empty() {
+                        draw_text(s.session.at, l.item.text, mut v)
+                    }
                 } else {
                     draw_notice(mut v, "Loading this item", "", "You can move to another item in the meantime.", false) { _v => }
                 }

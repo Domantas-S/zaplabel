@@ -4,7 +4,7 @@ namespace zap.e2e
 
 @derive(cli.Command)
 pub struct Args {
-    @cli.Command(long: "test", help: "text, pictures, photos, offline, closed, keys or missing")
+    @cli.Command(long: "test", help: "text, pictures, photos, offline, closed, keys, missing or spans")
     pub which: str
     @cli.Command(long: "chrome", help: "Path to Chromium")
     pub chrome: str
@@ -331,6 +331,141 @@ priv fn test_missing(mut t: Tab, s: Server, shots: str)
     expect(labels_of(log, "pictures/003.jpg") == "Blue", "picture 3: ${labels_of(log, "pictures/003.jpg")}")?
 }
 
+priv fn keys(mut t: Tab, key: str, times: u64, shift: bool = false)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    for _i in 0..times { t.key(key, shift)? }
+}
+
+priv fn range_text(a: zap.core.Annotation) -> str {
+    if zap.core.range_of(a) is .Some(r) { "${r.start}-${r.end}" } else { "nowhere" }
+}
+
+priv fn spans_of(log: zap.core.Log, id: str) -> str {
+    std.text.join(["${a.label}:${range_text(a)}:${a.quote ?? ""}" for a in log.state(id).annotations], " | ")
+}
+
+/// Marks parts of texts in several scripts. The offsets to expect were counted with Python.
+priv fn test_spans(mut t: Tab, s: Server, shots: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, tls.Tls } fails { Failed }
+{
+    t.wait("All saved")?
+    // Zoë Lindqvist, University of Oslo, Oslo, and Cairo in the Arabic line.
+    t.key("ArrowRight", true)?
+    t.key("1")?
+    t.wait("Person chosen")?
+    keys(mut t, "ArrowRight", 3u64)?
+    keys(mut t, "ArrowRight", 2u64, true)?
+    t.key("3")?
+    t.key("ArrowRight")?
+    t.key("ArrowLeft")?
+    t.key("2")?
+    // Go to the end of the first line, then on in Arabic, where left is forwards.
+    keys(mut t, "ArrowRight", 25u64)?
+    keys(mut t, "ArrowLeft", 6u64)?
+    t.key("2")?
+    t.wait("4 on this item")?
+    t.shot("${shots}/spans.png")?
+    // Relabel the first mark and put it back, delete the last one and undo that.
+    t.key("Tab")?
+    t.wait("Person chosen")?
+    t.key("4")?
+    t.wait("Date chosen")?
+    t.key("1")?
+    t.key("Tab", true)?
+    t.wait("Place chosen")?
+    t.key("Backspace")?
+    t.wait("3 on this item")?
+    t.key("z")?
+    t.wait("4 on this item")?
+    // Leave a selection for the picture: Amira Haddad.
+    t.key("Tab")?
+    t.shot("${shots}/spans-dark.png", "dark")?
+    t.key("?", true)?
+    t.wait("Marking text")?
+    t.shot("${shots}/spans-keys.png")?
+    t.key("Escape")?
+    t.key("Enter")?
+    t.wait("2 / 9")?
+    // The family emoji, then an accent made of two code points, then a flag.
+    t.key("ArrowRight")?
+    t.key("3")?
+    keys(mut t, "ArrowRight", 3u64)?
+    t.key("ArrowRight", true)?
+    t.key("1")?
+    t.wait("Person chosen")?
+    t.key("Enter")?
+    t.wait("3 / 9")?
+    // Hebrew: the first two words, then letters 2 to 5 of "in Haifa".
+    t.key("ArrowLeft", true)?
+    t.key("1")?
+    keys(mut t, "ArrowLeft", 2u64)?
+    t.key("c")?
+    t.wait("5 characters selected")?
+    t.key("ArrowLeft")?
+    t.wait("1 character selected")?
+    t.shot("${shots}/spans-letters.png")?
+    keys(mut t, "ArrowRight", 4u64)?
+    keys(mut t, "ArrowLeft", 3u64, true)?
+    t.key("2")?
+    t.key("Enter")?
+    t.wait("4 / 9")?
+    // Chinese, still by character.
+    keys(mut t, "ArrowRight", 2u64, true)?
+    t.key("1")?
+    keys(mut t, "ArrowRight", 9u64)?
+    t.shot("${shots}/spans-chinese.png")?
+    keys(mut t, "ArrowRight", 3u64, true)?
+    t.key("3")?
+    t.key("c")?
+    t.wait("Group chosen")?
+    t.key("Enter")?
+    t.wait("5 / 9")?
+    wait_saved(mut t)?
+    let log = read_log(s.data)?
+    for want in [
+        ("int-01", "Person:0-13:Zoë Lindqvist | Group:25-43:University of Oslo | Place:39-43:Oslo | Place:190-197:القاهرة"),
+        ("int-02", "Group:4-9:👩‍👩‍👧 | Person:20-32:Jose\u{301} García"),
+        ("int-03", "Person:0-8:נועה כהן | Place:16-20:חיפה"),
+        ("int-04", "Person:0-3:王小明 | Group:11-15:北京大学"),
+    ] {
+        let got = spans_of(log, want.0)
+        expect(got == want.1, "${want.0}: ${got}")?
+    }
+    // Everything is still there after a reload.
+    t.go("http://127.0.0.1:${s.port}/")?
+    t.wait("All saved")?
+    keys(mut t, "k", 4u64)?
+    t.wait("4 on this item")?
+    // Drag from "Amira" at the end of one line to "Haddad" on the next.
+    t.key("c")?
+    t.key("c")?
+    t.drag((820u64, 401u64), (170u64, 450u64))?
+    t.wait("2 words selected")?
+    // The mouse moving on without a button held changes nothing.
+    t.click(1200u64, 60u64)?
+    t.key("Escape")?
+    t.key("1")?
+    t.wait("5 on this item")?
+    wait_saved(mut t)?
+    let dragged = spans_of(read_log(s.data)?, "int-01")
+    expect(dragged.contains("Person:124-136:Amira Haddad"), "dragging: ${dragged}")?
+    // Move past a long text and back, which must draw it again.
+    keys(mut t, "j", 8u64)?
+    t.wait("Halden")?
+    keys(mut t, "ArrowRight", 300u64)?
+    t.shot("${shots}/spans-long.png")?
+    t.key("c")?
+    t.wait("characters selected")?
+    keys(mut t, "ArrowRight", 50u64)?
+    t.wait("1 character selected")?
+    t.key("c")?
+    keys(mut t, "j", 1u64)?
+    t.wait("What next")?
+    t.key("k")?
+    t.wait("Halden")?
+}
+
 priv fn copy_dataset(from: str, to: str) needs { std.sys.Process, std.sys.Fs } fails { Failed } {
     std.sys.Fs.remove_tree(to) ?? ()
     let cmd = std.sys.command("cp")
@@ -351,6 +486,7 @@ priv fn run_test(args: Args)
     let from = match args.which {
         "pictures" | "missing" => "target/pictures",
         "photos" => "target/photos",
+        "spans" => "fixtures/interviews",
         _ => "fixtures/messages",
     }
     let data = "${work}/data"
@@ -380,6 +516,7 @@ priv fn run_test(args: Args)
         "closed" => try test_closed(mut t, mut s, args.root),
         "keys" => try test_keys(mut t, s, args.shots),
         "missing" => try test_missing(mut t, s, args.shots),
+        "spans" => try test_spans(mut t, s, args.shots),
         _ => .Err(Failed { what: "there is no such test" }),
     }
     Server.stop(move s)

@@ -1,0 +1,192 @@
+/// Selecting and labelling parts of a text.
+namespace zap.core
+
+/// The selection in one text. The moving end is `head`, and a plain cursor is a selection of one word.
+@derive(Eq, Show, std.Json)
+pub struct Picker {
+    /// The item this belongs to.
+    pub at: u64 = 0u64
+    /// Select single characters instead of words.
+    pub characters: bool = false
+    pub words: Vec<Word> = []
+    pub paras: Vec<Para> = []
+    pub anchor: u64 = 0u64
+    pub head: u64 = 0u64
+    /// The chosen mark, as its place in the item's annotations. A label key changes it.
+    pub mark: Option<u64> = .None
+}
+
+/// Code points, `end` exclusive.
+@derive(Copy, Eq, Show)
+pub struct Range { pub start: u64, pub end: u64 }
+
+pub fn Picker.new(at: u64, text: str, characters: bool) -> Picker {
+    let words = if characters { split_characters(text) } else { split_words(text) }
+    Picker { at, characters, words, paras: split_paras(text) }
+}
+
+pub fn Picker.selection(p: Picker) -> Range {
+    if p.words.is_empty() { return Range { start: 0u64, end: 0u64 } }
+    let (a, b) = (std.num.min(p.anchor, p.head), std.num.max(p.anchor, p.head))
+    Range { start: p.words[a].start, end: p.words[b].end }
+}
+
+/// How many words or characters are selected.
+pub fn Picker.size(p: Picker) -> u64 {
+    if p.words.is_empty() { return 0u64 }
+    std.num.max(p.anchor, p.head) - std.num.min(p.anchor, p.head) + 1u64
+}
+
+pub fn Picker.select(mut p: Picker, word: u64, extend: bool) {
+    if word >= p.words.len() { return }
+    p.head = word
+    if !extend { p.anchor = word }
+    p.mark = .None
+}
+
+/// Moves one word to the right or left on screen. In a right-to-left line, right is backwards.
+pub fn Picker.step(mut p: Picker, right: bool, extend: bool) {
+    if p.words.is_empty() { return }
+    let forward = right != p.rtl_at(p.words[p.head].start)
+    let to = if forward { std.num.min(p.head + 1u64, p.words.len() - 1u64) } else { p.head.saturating_sub(1u64) }
+    p.select(to, extend)
+}
+
+priv fn Picker.rtl_at(p: Picker, cp: u64) -> bool {
+    for l in p.paras { if cp >= l.start && cp < l.end { return l.rtl } }
+    false
+}
+
+/// Moves the selection onto `r`, or onto the words that hold it.
+priv fn Picker.cover(mut p: Picker, r: Range) {
+    if p.words.is_empty() { return }
+    let last = p.words.len() - 1u64
+    p.anchor = std.num.min(first_word(p.words, r.start), last)
+    p.head = std.num.max(p.anchor, std.num.min(first_word(p.words, r.end.saturating_sub(1u64)), last))
+    // `r` ends in the gap before that word.
+    if p.head > p.anchor && p.words[p.head].start >= r.end { p.head -= 1u64 }
+}
+
+/// Switches between words and characters, and keeps the place.
+pub fn Picker.toggle_characters(mut p: Picker, text: str) {
+    let r = p.selection()
+    let mark = p.mark
+    p.characters = !p.characters
+    p.words = if p.characters { split_characters(text) } else { split_words(text) }
+    p.cover(r)
+    p.mark = mark
+}
+
+/// Chooses a mark and selects its text.
+pub fn Picker.choose_mark(mut p: Picker, marks: [Annotation], i: u64) {
+    if i >= marks.len() { return }
+    if range_of(marks[i]) is .Some(r) { p.cover(r) }
+    p.mark = .Some(i)
+}
+
+/// Goes to the next or previous mark. Without a chosen one, that is the first one from the cursor.
+pub fn Picker.next_mark(mut p: Picker, marks: [Annotation], back: bool) {
+    let n = marks.len()
+    if n == 0u64 { return }
+    let to = match p.mark {
+        .Some(i) => if back { (i + n - 1u64) % n } else { (i + 1u64) % n },
+        .None => {
+            let here = p.selection()
+            let i: u64 = 0u64
+            while i < n {
+                if range_of(marks[i]) is .Some(r) && r.start >= here.start { break }
+                i += 1u64
+            }
+            if back { (i + n - 1u64) % n } else { i % n }
+        },
+    }
+    p.choose_mark(marks, to)
+}
+
+/// The place of a span in the text. None for other kinds, and for offsets that make no sense.
+pub fn range_of(a: Annotation) -> Option<Range> {
+    if a.kind != "span" { return .None }
+    let .Some(start) = a.start else { return .None }
+    let .Some(end) = a.end else { return .None }
+    if start.value < 0.0 || end.value <= start.value || end.value > 4_000_000_000.0 { return .None }
+    .Some(Range { start: start.value.to_u64(), end: end.value.to_u64() })
+}
+
+/// Whether the span still holds the text it was made on. It does not if the dataset was edited later.
+pub fn still_fits(text: str, a: Annotation) -> bool {
+    let .Some(r) = range_of(a) else { return false }
+    let .Some(quote) = a.quote else { return true }
+    slice(text, r.start, r.end) == quote
+}
+
+/// Reading order. Of two that start together, the longer comes first.
+priv fn before(a: Annotation, b: Annotation) -> bool {
+    let (x, y) = (range_of(a) ?? Range { start: 0u64, end: 0u64 }, range_of(b) ?? Range { start: 0u64, end: 0u64 })
+    if x.start != y.start { x.start < y.start } else { x.end > y.end }
+}
+
+/// The labels of the current item as a new state. Changing a finished item leaves it finished.
+priv fn Session.put_marks(mut s: Session, move marks: Vec<Annotation>) -> Option<Event> {
+    let .Some(l) = s.now() else { return .None }
+    let done = l.state.status == .Done
+    let state = ItemState { status: if done { .Done } else { .Open }, flagged: l.state.flagged, annotations: move marks }
+    change(mut s, if done { "save" } else { "draft" }, move state)
+}
+
+/// Labels the selected text, or changes the label of the chosen mark. The mark stays chosen, so that
+/// another label key corrects it.
+pub fn Session.mark(mut s: Session, mut p: Picker, label: u64) -> Option<Event> {
+    if label >= s.project.labels.len() || p.words.is_empty() { return .None }
+    let name = s.project.labels[label].name.clone()
+    let .Some(l) = s.now() else { return .None }
+    let new = if p.mark is .Some(i) && i < l.state.annotations.len() {
+        let old = l.state.annotations[i].clone()
+        old.label = move name
+        old
+    } else {
+        let r = p.selection()
+        let quote = slice(l.item.text, r.start, r.end)
+        Annotation { kind: "span", label: move name, start: .Some(Place { value: r.start.to_f64() }), end: .Some(Place { value: r.end.to_f64() }), quote: .Some(move quote) }
+    }
+    let marks: Vec<Annotation> = []
+    let at: Option<u64> = .None
+    for i in 0..l.state.annotations.len() {
+        let a = l.state.annotations[i]
+        // The same text with the same label is never there twice.
+        if p.mark == .Some(i) || a == new { continue }
+        if at is .None && before(new, a) { at = .Some(marks.len()); marks.push(new.clone()) }
+        marks.push(a.clone())
+    }
+    if at is .None { at = .Some(marks.len()); marks.push(move new) }
+    p.mark = at
+    s.put_marks(move marks)
+}
+
+/// Removes the chosen mark. The cursor stays.
+pub fn Session.unmark(mut s: Session, mut p: Picker) -> Option<Event> {
+    let .Some(i) = p.mark else { return .None }
+    p.mark = .None
+    let .Some(l) = s.now() else { return .None }
+    let marks = [l.state.annotations[k].clone() for k in 0..l.state.annotations.len() if k != i]
+    s.put_marks(move marks)
+}
+
+/// For each mark, how many lines below the text its own line goes, so that overlapping ones stay apart.
+/// Short ones are closest to the text.
+pub fn lanes(marks: [Annotation]) -> Vec<u64> {
+    let ranges = [range_of(a) ?? Range { start: 0u64, end: 0u64 } for a in marks]
+    let order = [i for i in 0..marks.len()]
+    order.sort_by { a, b => (ranges[a].end - ranges[a].start).cmp(ranges[b].end - ranges[b].start) }
+    let out = Vec.filled<u64>(marks.len(), 0u64)
+    for k in 0..order.len() {
+        let r = ranges[order[k]]
+        let lane: u64 = 0u64
+        let j: u64 = 0u64
+        while j < k {
+            let o = ranges[order[j]]
+            if out[order[j]] == lane && o.start < r.end && r.start < o.end { lane += 1u64; j = 0u64 } else { j += 1u64 }
+        }
+        out[order[k]] = lane
+    }
+    out
+}

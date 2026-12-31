@@ -1,37 +1,128 @@
-/// Splits text into words and converts byte offsets to code points. This is the only place that
-/// converts offsets.
+/// Splits text into the pieces a user can select, and converts between UTF-8 bytes and code points.
+/// This is the only place that converts offsets.
 namespace zap.core
 
-/// A word and the offsets it covers, in Unicode code points. `end` is exclusive.
-@derive(Eq, Show)
+/// A word, or one character in character mode. `start` and `end` are Unicode code points, `end`
+/// exclusive.
+@derive(Eq, Show, std.Json)
 pub struct Word {
     pub start: u64
     pub end: u64
     pub text: str
 }
 
+/// A line of the text, without its line break.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Para {
+    pub start: u64
+    pub end: u64
+    /// The same place in bytes.
+    pub from: u64
+    pub to: u64
+    /// Reads from right to left.
+    pub rtl: bool
+}
+
+/// A run of text that looks the same all through.
+@derive(Eq, Show)
+pub struct Piece {
+    pub start: u64
+    pub end: u64
+    pub text: str
+    /// The word it belongs to. None between words.
+    pub word: Option<u64>
+}
+
 priv fn is_space(c: u32) -> bool { c == 32u32 || (c >= 9u32 && c <= 13u32) || c == 160u32 || c == 0x3000u32 }
 
-/// Splits on white space.
+/// Marks that belong to the sentence and not to the word beside them. Signs that carry meaning, as in
+/// `$5`, `50%`, `#tag` and `-3`, are not here.
+priv fn is_punctuation(c: u32) -> bool {
+    match c {
+        '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\'' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' => true,
+        // ¡ « » ¿
+        0xA1u32 | 0xABu32 | 0xBBu32 | 0xBFu32 => true,
+        // Arabic comma, semicolon, question mark and full stop.
+        0x60Cu32 | 0x61Bu32 | 0x61Fu32 | 0x6D4u32 => true,
+        // Dashes, curly quotes and the ellipsis.
+        _ => (c >= 0x2010u32 && c <= 0x201Fu32) || c == 0x2026u32 || c == 0x2039u32 || c == 0x203Au32
+            // Chinese and Japanese punctuation.
+            || (c >= 0x3001u32 && c <= 0x3003u32) || (c >= 0x3008u32 && c <= 0x3011u32)
+            || c == 0xFF01u32 || c == 0xFF08u32 || c == 0xFF09u32 || c == 0xFF0Cu32 || c == 0xFF1Au32 || c == 0xFF1Bu32 || c == 0xFF1Fu32,
+    }
+}
+
+/// Splits on white space and leaves out punctuation at the edges. A run of only punctuation stays, so
+/// that it can be selected too.
 pub fn split_words(text: str) -> Vec<Word> {
     let out: Vec<Word> = []
     let at: u64 = 0u64
     let cp: u64 = 0u64
-    let from_byte: u64 = 0u64
-    let from_cp: u64 = 0u64
-    while at < text.len() {
-        let d = std.text.decode_char(text, at)
-        let c: u32 = d.c
-        if is_space(c) {
-            if at > from_byte { out.push(Word { start: from_cp, end: cp, text: text[from_byte..at].clone() }) }
-            from_byte = at + d.len
-            from_cp = cp + 1u64
+    // The current run, and the part of it from the first to the last sign that is not punctuation.
+    let (from, from_cp) = (0u64, 0u64)
+    let (first, first_cp) = (0u64, 0u64)
+    let (last, last_cp) = (0u64, 0u64)
+    while true {
+        let ended = at >= text.len()
+        let len: u64 = 1u64
+        let c: u32 = 32u32
+        if !ended {
+            let d = std.text.decode_char(text, at)
+            len = d.len
+            let code: u32 = d.c
+            c = code
         }
-        at += d.len
+        if is_space(c) {
+            if last > first {
+                out.push(Word { start: first_cp, end: last_cp, text: text[first..last].clone() })
+            } else if at > from {
+                out.push(Word { start: from_cp, end: cp, text: text[from..at].clone() })
+            }
+            if ended { return out }
+            from = at + len
+            from_cp = cp + 1u64
+            first = from
+            first_cp = from_cp
+            last = from
+            last_cp = from_cp
+        } else if !is_punctuation(c) {
+            if last == first { first = at; first_cp = cp }
+            last = at + len
+            last_cp = cp + 1u64
+        }
+        at += len
         cp += 1u64
     }
-    if at > from_byte { out.push(Word { start: from_cp, end: cp, text: text[from_byte..at].clone() }) }
     out
+}
+
+/// Splits into what a reader sees as single characters, so an emoji family or a letter with its accents
+/// stays whole. White space is left out.
+pub fn split_characters(text: str) -> Vec<Word> {
+    let out: Vec<Word> = []
+    let at: u64 = 0u64
+    let cp: u64 = 0u64
+    while at < text.len() {
+        let end = std.text.next_grapheme(text, at)
+        let n = count(text[at..end])
+        if !is_space(std.text.decode_char(text, at).c) {
+            out.push(Word { start: cp, end: cp + n, text: text[at..end].clone() })
+        }
+        at = end
+        cp += n
+    }
+    out
+}
+
+/// The number of code points in `text`.
+pub fn count(text: str) -> u64 {
+    let n: u64 = 0u64
+    let at: u64 = 0u64
+    while at < text.len() {
+        at += std.text.decode_char(text, at).len
+        n += 1u64
+    }
+    n
 }
 
 /// The text between two code point offsets.
@@ -45,4 +136,83 @@ pub fn slice(text: str, start: u64, end: u64) -> str {
         cp += 1u64
     }
     if from > at { "" } else { text[from..at].clone() }
+}
+
+/// The lines of `text` that are not blank.
+pub fn split_paras(text: str) -> Vec<Para> {
+    let out: Vec<Para> = []
+    let at: u64 = 0u64
+    let cp: u64 = 0u64
+    let (from, start) = (0u64, 0u64)
+    let blank = true
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        let c: u32 = d.c
+        if c == '\n' {
+            if !blank { out.push(Para { start, end: cp, from, to: at, rtl: is_rtl(text[from..at]) }) }
+            from = at + 1u64
+            start = cp + 1u64
+            blank = true
+        } else if !is_space(c) {
+            blank = false
+        }
+        at += d.len
+        cp += 1u64
+    }
+    if !blank { out.push(Para { start, end: cp, from, to: at, rtl: is_rtl(text[from..at]) }) }
+    out
+}
+
+/// Whether the first letter belongs to a right-to-left script, which is how browsers decide too.
+priv fn is_rtl(text: str) -> bool {
+    let at: u64 = 0u64
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        let c: u32 = d.c
+        if (c >= 0x5BEu32 && c <= 0x8FFu32 && !(c >= 0x600u32 && c <= 0x61Au32) && !(c >= 0x660u32 && c <= 0x66Cu32))
+            || (c >= 0xFB1Du32 && c <= 0xFDFFu32) || (c >= 0xFE70u32 && c <= 0xFEFEu32)
+            || (c >= 0x10800u32 && c <= 0x10FFFu32) || (c >= 0x1E800u32 && c <= 0x1EFFFu32) { return true }
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= 0xC0u32 && c < 0x590u32 && c != 0xD7u32 && c != 0xF7u32)
+            || (c >= 0x900u32 && c <= 0x1FFFu32) || (c >= 0x2C00u32 && c <= 0x2FFFu32) || (c >= 0x3041u32 && c <= 0xD7FFu32) { return false }
+        at += d.len
+    }
+    false
+}
+
+/// Cuts a line at the edges of its words and at `cuts`, which are code points in any order.
+/// `words` are all words of the text.
+pub fn pieces(text: str, p: Para, words: [Word], cuts: [u64]) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let w = first_word(words, p.start)
+    let at = p.from
+    let cp = p.start
+    let (from, start) = (at, cp)
+    while true {
+        let edge = cp == p.end
+        for c in cuts { if c == cp { edge = true } }
+        if w < words.len() && (cp == words[w].start || cp == words[w].end) { edge = true }
+        if edge && cp > start {
+            let inside = w < words.len() && start >= words[w].start
+            out.push(Piece { start, end: cp, text: text[from..at].clone(), word: if inside { .Some(w) } else { .None } })
+            from = at
+            start = cp
+        }
+        if w < words.len() && cp == words[w].end {
+            w += 1u64
+        }
+        if cp >= p.end { return out }
+        at += std.text.decode_char(text, at).len
+        cp += 1u64
+    }
+    out
+}
+
+/// The first word that ends after `cp`, or the number of words.
+pub fn first_word(words: [Word], cp: u64) -> u64 {
+    let (lo, hi) = (0u64, words.len())
+    while lo < hi {
+        let mid = (lo + hi) / 2u64
+        if words[mid].end <= cp { lo = mid + 1u64 } else { hi = mid }
+    }
+    lo
 }

@@ -154,7 +154,7 @@ test "the overlay lists every hotkey and label" {
     assert !t.render_html().contains("Every item")
     t.shortcut("?", shift: true)
     let html = t.render_html()
-    for h in t.state().session.project.keys.table() {
+    for h in t.state().session.project.keys.table(.Classify) {
         assert html.contains(">${zap.core.key_name(h.key)}<") && html.contains(h.what)
     }
     assert html.contains(">A<") && html.contains(">B<")
@@ -172,4 +172,38 @@ test "percentiles" {
     assert percentile([], 95u64) == 0.0
     assert percentile([5.0, 1.0, 3.0], 50u64) == 3.0
     assert percentile([5.0, 1.0, 3.0], 95u64) == 5.0
+}
+
+priv fn reading(text: str) -> Props {
+    let labels: Vec<zap.core.Label> = [zap.core.Label { name: "A", key: "1" }, zap.core.Label { name: "B", key: "2" }]
+    let project = zap.core.Project { name: "t", task: .Spans, labels }
+    let items = [zap.core.Loaded { item: zap.core.Item { id: "i${i}", text: text.clone() } } for i in 0..2u64]
+    Props { start: std.json.encode(zap.core.Start { project, dataset: "d", marks: "..", items }) }
+}
+
+test "marking, relabelling, deleting and undoing a span" {
+    let s = init(reading("one two three"))
+    let c = web.Cmds.new<Msg>()
+    on(mut s, .Step(true, true), mut c)
+    on(mut s, .Choose(0u64), mut c)
+    on(mut s, .Choose(1u64), mut c)
+    assert [a.label.clone() for a in marks(s)] == ["B"]
+    assert chosen_label(s) == "B"
+    on(mut s, .Do(.Delete), mut c)
+    assert marks(s).is_empty()
+    on(mut s, .Do(.Delete), mut c)
+    assert !s.hint.is_empty()
+    on(mut s, .Do(.Undo), mut c)
+    assert marks(s).len() == 1u64 && s.pick.mark is .None
+    assert [u.event.r#type.clone() for u in s.queue] == ["draft", "draft", "draft", "undo"]
+}
+
+test "each text starts at its first word and keeps the mode" {
+    let s = init(reading("one two"))
+    let c = web.Cmds.new<Msg>()
+    on(mut s, .Do(.Characters), mut c)
+    on(mut s, .Word(4u64, false), mut c)
+    on(mut s, .Do(.Accept), mut c)
+    assert s.session.at == 1u64 && s.pick.at == 1u64
+    assert s.pick.head == 0u64 && s.pick.characters && s.pick.words.len() == 6u64
 }

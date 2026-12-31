@@ -9,10 +9,21 @@ pub struct Label {
     pub key: str = ""
 }
 
+/// What the user does with each item.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Task {
+    /// Labels for the whole item.
+    Classify
+    /// Labels for parts of a text.
+    Spans
+}
+
 @derive(Eq, Show, std.Json)
 @std.Json(deny_unknown_fields)
 pub struct Project {
     pub name: str
+    pub task: Task = .Classify
     /// A JSONL or CSV file in the dataset folder. Left out: every image and `.txt` file in it.
     pub items: str = ""
     /// Heading above the labels.
@@ -38,7 +49,7 @@ pub fn Project.parse(json: [u8]) -> Project fails { Problem } {
     if p.labels.is_empty() { fail Problem { text: "zaplabel.json has no labels" } }
     let names: Set<str> = Set.new()
     let used: Map<str, str> = Map.new()
-    for h in p.keys.table() {
+    for h in p.keys.table(p.task) {
         if h.key.is_empty() { fail Problem { text: "\"${h.what}\" has no key" } }
         if used.contains(lower(h.key)) { fail Problem { text: "the key ${h.key} is used twice" } }
         used.insert(lower(h.key), h.what.clone())
@@ -71,8 +82,8 @@ pub struct Item {
     pub image: str = ""
 }
 
-/// Refuses missing and repeated IDs, because labels are stored by ID.
-pub fn check_items(items: [Item]) fails { Problem } {
+/// Refuses missing and repeated IDs, because labels are stored by ID, and items without anything to label.
+pub fn check_items(items: [Item], task: Task) fails { Problem } {
     if items.is_empty() { fail Problem { text: "there is nothing to label" } }
     let seen: Set<str> = Set.new()
     for i in 0..items.len() {
@@ -80,6 +91,7 @@ pub fn check_items(items: [Item]) fails { Problem } {
         if it.id.is_empty() { fail Problem { text: "item ${i + 1u64} has no id" } }
         if !seen.insert(it.id.clone()) { fail Problem { text: "the id \"${it.id}\" is there twice" } }
         if it.text.is_empty() && it.image.is_empty() { fail Problem { text: "item \"${it.id}\" has no text or image" } }
+        if task == .Spans && it.text.is_empty() { fail Problem { text: "item \"${it.id}\" has no text, and \"task\" is \"spans\"" } }
     }
 }
 

@@ -32,6 +32,131 @@ test "word offsets are code points" {
     for i in 0..w.len() { assert slice(text, w[i].start, w[i].end) == w[i].text }
 }
 
+test "punctuation at the edge is not part of a word" {
+    let w = split_words("“Hi,” said (U.S.) O'Neil… $5 -3 #tag 50% — ¿qué? « oui » 北京。 القاهرة؟")
+    assert [x.text.clone() for x in w] == ["Hi", "said", "U.S", "O'Neil", "$5", "-3", "#tag", "50%", "—", "qué", "«", "oui", "»", "北京", "القاهرة"]
+}
+
+test "characters are what a reader sees" {
+    // "é" is here once as one code point, and once as two.
+    let text = "é e\u{301} 👩‍👩‍👧🇱🇹 私は"
+    let c = split_characters(text)
+    assert [(x.start, x.end) for x in c] == [(0u64, 1u64), (2u64, 4u64), (5u64, 10u64), (10u64, 12u64), (13u64, 14u64), (14u64, 15u64)]
+    for x in c { assert slice(text, x.start, x.end) == x.text }
+}
+
+test "lines keep their offsets and direction" {
+    let text = "Zoë 👩‍👩‍👧\n\n  \n12: שלום\r\nالقاهرة"
+    let p = split_paras(text)
+    assert [(x.start, x.end, x.rtl) for x in p] == [(0u64, 9u64, false), (14u64, 23u64, true), (24u64, 31u64, true)]
+    for x in p { assert text[x.from..x.to] == slice(text, x.start, x.end) }
+}
+
+test "pieces join up to the line again" {
+    let text = "Hi, Zoë 👩‍👩‍👧!\nשלום, עולם"
+    let words = split_words(text)
+    for p in split_paras(text) {
+        // Cuts inside a word and between words.
+        let all = pieces(text, p, words, [1u64, 5u64, 6u64, 17u64])
+        let joined = ""
+        let at = p.start
+        for x in all {
+            assert x.start == at && slice(text, x.start, x.end) == x.text
+            if x.word is .Some(w) { assert x.start >= words[w].start && x.end <= words[w].end }
+            joined.push(x.text)
+            at = x.end
+        }
+        assert at == p.end && joined == text[p.from..p.to]
+    }
+}
+
+priv fn reading(text: str) -> (Session, Picker) {
+    let labels: Vec<Label> = [Label { name: "A", key: "1" }, Label { name: "B", key: "2" }]
+    let items: Vec<Loaded> = [Loaded { item: Item { id: "i", text: text.clone() } }]
+    let s = Session.new(Start { project: Project { name: "t", task: .Spans, labels }, marks: ".", items })
+    (move s, Picker.new(0u64, text, false))
+}
+
+priv fn spans(e: Option<Event>) -> str {
+    let .Some(ev) = e else { return "nothing" }
+    std.text.join(["${a.label}:${a.quote ?? "?"}" for a in ev.annotations], "|")
+}
+
+test "spans can be added, overlap, change and go" {
+    let (s, p) = reading("Zoë joined the University of Oslo in March")
+    p.select(3u64, false)
+    p.step(true, true)
+    p.step(true, true)
+    assert spans(s.mark(mut p, 0u64)) == "A:University of Oslo"
+    p.step(true, false)
+    p.step(false, false)
+    assert p.selection() == Range { start: 29u64, end: 33u64 }
+    assert spans(s.mark(mut p, 0u64)) == "A:University of Oslo|A:Oslo"
+    // The new one is still chosen, so another key changes it.
+    assert spans(s.mark(mut p, 1u64)) == "A:University of Oslo|B:Oslo"
+    let .Some(now) = s.now() else { assert false; return }
+    assert lanes(now.state.annotations) == [1u64, 0u64]
+    p.next_mark(now.state.annotations, false)
+    assert p.mark == .Some(0u64) && p.size() == 3u64
+    assert spans(s.unmark(mut p)) == "B:Oslo"
+    assert s.unmark(mut p) is .None
+    assert spans(s.undo()) == "A:University of Oslo|B:Oslo"
+    assert s.can_accept()
+}
+
+test "the same span is not stored twice" {
+    let (s, p) = reading("one two")
+    assert spans(s.mark(mut p, 0u64)) == "A:one"
+    p.select(0u64, false)
+    assert s.mark(mut p, 0u64) is .None
+    p.select(0u64, false)
+    assert spans(s.mark(mut p, 1u64)) == "A:one|B:one"
+    assert spans(s.mark(mut p, 0u64)) == "A:one"
+}
+
+test "right arrow goes back in a right-to-left line" {
+    let (_s, p) = reading("a b\nשלום עולם טוב")
+    p.select(2u64, false)
+    p.step(false, false)
+    assert p.head == 3u64
+    p.step(true, false)
+    p.step(true, false)
+    assert p.head == 1u64
+    p.step(true, false)
+    assert p.head == 2u64
+}
+
+test "character mode keeps the place" {
+    let text = "Zoë’s 北京大学 👩‍👩‍👧"
+    let (s, p) = reading(text)
+    p.select(1u64, false)
+    p.toggle_characters(text)
+    assert p.selection() == Range { start: 6u64, end: 10u64 }
+    p.select(5u64, false)
+    p.step(true, true)
+    assert spans(s.mark(mut p, 0u64)) == "A:北京"
+    p.toggle_characters(text)
+    // The word around it is selected, but the mark keeps its own edges.
+    assert p.selection() == Range { start: 6u64, end: 10u64 }
+    assert spans(s.mark(mut p, 1u64)) == "B:北京"
+}
+
+test "a span is stored with whole numbers" {
+    let (s, p) = reading("👩‍👩‍👧 Åsa")
+    p.select(1u64, false)
+    let .Some(e) = s.mark(mut p, 0u64) else { assert false; return }
+    assert std.json.encode(e).contains("\"start\":6,\"end\":9,\"quote\":\"Åsa\"")
+    assert std.json.encode(Place { value: 1.25 }) == "1.25"
+    for text in ["6", "6.0"] { assert (std.json.decode<Place>(text) ?? Place { value: 0.0 }).value == 6.0 }
+}
+
+test "a span on text that was edited later does not fit" {
+    let a = Annotation { kind: "span", label: "A", start: .Some(Place { value: 0.0 }), end: .Some(Place { value: 3.0 }), quote: .Some("Zoë") }
+    assert still_fits("Zoë met", a)
+    assert !still_fits("Then Zoë met", a)
+    assert !still_fits("Zo", a)
+}
+
 test "right-to-left offsets follow the stored order" {
     let text = "שלום עולם مرحبا"
     let w = split_words(text)
@@ -222,6 +347,6 @@ test "items from JSONL and CSV" {
     assert j == [Item { id: "42", text: "Zoë 👩‍👩‍👧" }, Item { id: "b", image: "a/b.png" }]
     let c = parse_csv("\u{feff}text,id\r\n\"Hi, \"\"Zoë\"\"\nbye\",1\r\nplain,2\n")?
     assert c == [Item { id: "1", text: "Hi, \"Zoë\"\nbye" }, Item { id: "2", text: "plain" }]
-    let r: Result<(), Problem> = try check_items([Item { id: "a", text: "x" }, Item { id: "a", text: "y" }])
+    let r: Result<(), Problem> = try check_items([Item { id: "a", text: "x" }, Item { id: "a", text: "y" }], .Classify)
     assert r == .Err(Problem { text: "the id \"a\" is there twice" })
 }

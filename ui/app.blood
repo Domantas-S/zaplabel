@@ -52,8 +52,10 @@ pub struct State {
     /// longer than anything else for a big photo.
     pub warm: Option<u64> = .None
     pub help: bool = false
-    /// The user tried to accept an item without a label.
-    pub hint: bool = false
+    /// Why the last key did nothing, in words.
+    pub hint: str = ""
+    /// The selection in the current text, when the task is marking spans.
+    pub pick: zap.core.Picker = zap.core.Picker {}
     pub seed: u64 = 0u64
     pub seq: u64 = 0u64
     pub dev: bool = false
@@ -76,6 +78,13 @@ impl web.Wire for State {
 pub enum Msg {
     Do(zap.core.Action)
     Choose(u64)
+    /// To the right or not, and whether to keep what is selected.
+    Step(bool, bool)
+    /// A word was clicked, or dragged onto. True keeps what is selected.
+    Word(u64, bool)
+    /// A mark was clicked in the list.
+    Mark(u64)
+    PreviousMark
     Review(zap.core.Only)
     Stamp(web.ClockEvent)
     Reply(u64, Result<web.Response, web.NetError>)
@@ -102,7 +111,25 @@ pub fn init(move p: Props) -> State {
         std.json.Bad { .. } => zap.core.Start { project: zap.core.Project { name: "", labels: [] } },
     }
     let dataset = start.dataset.clone()
-    State { session: zap.core.Session.new(move start), dataset, dev: p.dev }
+    let s = State { session: zap.core.Session.new(move start), dataset, dev: p.dev }
+    new_picker(mut s)
+    s
+}
+
+pub fn marks_spans(s: State) -> bool { s.session.project.task == .Spans }
+
+/// Starts at the first word when another text has come up.
+priv fn new_picker(mut s: State) {
+    if !marks_spans(s) { return }
+    let .Some(l) = s.session.now() else { return }
+    if s.pick.at == s.session.at && !s.pick.words.is_empty() { return }
+    s.pick = zap.core.Picker.new(s.session.at, l.item.text, s.pick.characters)
+}
+
+/// The marks of the current item.
+pub fn marks(s: State) -> Vec<zap.core.Annotation> {
+    let .Some(l) = s.session.now() else { return [] }
+    l.state.annotations.clone()
 }
 
 pub fn on_mount(mut s: State, env: web.Env, mut c: web.Cmds<Msg>) {
@@ -225,21 +252,45 @@ priv fn act(mut s: State, a: zap.core.Action, mut c: web.Cmds<Msg>) {
     match a {
         .Accept => {
             if !visible(s) { c.skip_draw(); return }
-            if !s.session.can_accept() { s.hint = true; return }
+            if !s.session.can_accept() { s.hint = "Choose a label first, or skip"; return }
             save(mut s, s.session.accept(), at, mut c)
         },
         .Next => s.session.next(),
         .Previous => s.session.previous(),
         .Undo => {
             let e = s.session.undo()
+            s.pick.mark = .None
             save(mut s, move e, s.session.at, mut c)
         },
         .Skip => save(mut s, s.session.skip(), at, mut c),
         .Flag => save(mut s, s.session.flag(), at, mut c),
         .Retry => { try_again(mut s, mut c); retry_picture(mut s, mut c) },
+        .NextMark => go_to_mark(mut s, false, mut c),
+        .Delete => {
+            if s.session.at_end() { c.skip_draw(); return }
+            if s.pick.mark is .None { s.hint = "Choose a marked text first"; return }
+            let e = s.session.unmark(mut s.pick)
+            save(mut s, move e, at, mut c)
+        },
+        .Characters => {
+            let .Some(l) = s.session.now() else { c.skip_draw(); return }
+            s.pick.toggle_characters(l.item.text)
+        },
         .Help => s.help = true,
         .Close => s.session.only = .All,
     }
+}
+
+priv fn go_to_mark(mut s: State, back: bool, mut c: web.Cmds<Msg>) {
+    let all = marks(s)
+    if all.is_empty() { s.hint = "Nothing is marked yet"; return }
+    s.pick.next_mark(all, back)
+    show_cursor(mut c)
+}
+
+priv fn show_cursor(mut c: web.Cmds<Msg>) {
+    c.scroll_into_view(.Select(".cur"))
+    c.scroll_into_view(.Select(".mark.on"))
 }
 
 priv fn try_again(mut s: State, mut c: web.Cmds<Msg>) {
@@ -260,13 +311,23 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
     match move msg {
         .Do(a) => {
             if s.recovering { c.skip_draw(); return }
-            s.hint = false
+            s.hint = ""
             act(mut s, a, mut c)
         },
+        .Step(right, extend) => {
+            if s.help { c.skip_draw(); return }
+            s.hint = ""
+            s.pick.step(right, extend)
+            show_cursor(mut c)
+        },
+        .Word(i, extend) => { s.hint = ""; s.pick.select(i, extend) },
+        .Mark(i) => { s.hint = ""; s.pick.choose_mark(marks(s), i); show_cursor(mut c) },
+        .PreviousMark => if s.help { c.skip_draw() } else { s.hint = ""; go_to_mark(mut s, true, mut c) },
         .Choose(i) => {
             if s.recovering || s.help || !visible(s) { c.skip_draw(); return }
-            s.hint = false
-            save(mut s, s.session.choose(i), at, mut c)
+            s.hint = ""
+            let e = if marks_spans(s) { s.session.mark(mut s.pick, i) } else { s.session.choose(i) }
+            save(mut s, move e, at, mut c)
         },
         .Review(only) => if s.help { c.skip_draw() } else { s.session.review(only) },
         .Stamp(t) => {
@@ -305,6 +366,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             if s.speeds.len() > 200u64 { let _: Option<f32> = try s.speeds.remove(0u64) }
         },
     }
+    new_picker(mut s)
     if s.session.at == at { return }
     settle(mut s, mut c)
     c.scroll_to(0.0, 0.0)
@@ -313,7 +375,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
 }
 
 pub fn listen(s: State, mut sub: web.Subs<Msg>) {
-    for h in s.session.project.keys.table() {
+    for h in s.session.project.keys.table(s.session.project.task) {
         let held = h.action == .Next || h.action == .Previous
         sub.shortcut(h.key, .Do(h.action), web.ShortcutOptions { repeat: held })
         // Some keyboards need Shift for signs such as `?`, and others do not.
@@ -326,6 +388,14 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
     } else {
         let labels = s.session.project.labels
         for i in 0..labels.len() { sub.shortcut(labels[i].key, .Choose(i)) }
+        if marks_spans(s) {
+            for shift in [false, true] {
+                let o = web.ShortcutOptions { shift, repeat: true }
+                sub.shortcut("ArrowRight", .Step(true, shift), o)
+                sub.shortcut("ArrowLeft", .Step(false, shift), o)
+            }
+            sub.shortcut(s.session.project.keys.next_mark, .PreviousMark, web.ShortcutOptions { shift: true })
+        }
     }
     if !s.pictures.is_empty() && visible(s) && s.warm != .Some(s.session.at) {
         sub.after("warm-${s.session.at}", std.time.millis(30), .Warm(s.session.at))
