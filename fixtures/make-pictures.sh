@@ -1,18 +1,21 @@
 #!/bin/bash
-# Usage: make-pictures.sh FOLDER [SIZE]
+# Usage: make-pictures.sh FOLDER [SIZE] [TASK]
 # Makes a dataset of 100 pictures with noise, like photos. SIZE is 1600:1200 unless given; a phone
-# photo is about 4000:3000. Needs ffmpeg.
+# photo is about 4000:3000. TASK is classify unless given, or boxes. Needs ffmpeg.
 # Picture N shows a red, blue, yellow and green box for the bits 1, 2, 4 and 8 of N, so the right
 # labels are known.
 set -euo pipefail
 out=${1:?folder}
 size=${2:-1600:1200}
+task=${3:-classify}
+multi=$([[ $task == classify ]] && echo true || echo false)
 mkdir -p "$out/pictures"
-cat > "$out/zaplabel.json" <<'JSON'
+cat > "$out/zaplabel.json" <<JSON
 {
   "name": "coloured-boxes",
+  "task": "$task",
   "question": "In the picture",
-  "multi": true,
+  "multi": $multi,
   "labels": [{ "name": "Red" }, { "name": "Blue" }, { "name": "Yellow" }, { "name": "Green" }]
 }
 JSON

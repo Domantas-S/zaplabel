@@ -17,6 +17,8 @@ pub enum Task {
     Classify
     /// Labels for parts of a text.
     Spans
+    /// Labels for boxes on a picture.
+    Boxes
 }
 
 @derive(Eq, Show, std.Json)
@@ -92,6 +94,7 @@ pub fn check_items(items: [Item], task: Task) fails { Problem } {
         if !seen.insert(it.id.clone()) { fail Problem { text: "the id \"${it.id}\" is there twice" } }
         if it.text.is_empty() && it.image.is_empty() { fail Problem { text: "item \"${it.id}\" has no text or image" } }
         if task == .Spans && it.text.is_empty() { fail Problem { text: "item \"${it.id}\" has no text, and \"task\" is \"spans\"" } }
+        if task == .Boxes && it.image.is_empty() { fail Problem { text: "item \"${it.id}\" has no image, and \"task\" is \"boxes\"" } }
     }
 }
 

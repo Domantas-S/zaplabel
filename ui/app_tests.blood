@@ -207,3 +207,54 @@ test "each text starts at its first word and keeps the mode" {
     assert s.session.at == 1u64 && s.pick.at == 1u64
     assert s.pick.head == 0u64 && s.pick.characters && s.pick.words.len() == 6u64
 }
+
+/// A picture of 1600 by 1200 on a stage with room for half of that.
+priv fn drawing(mut c: web.Cmds<Msg>) -> State {
+    let labels: Vec<zap.core.Label> = [zap.core.Label { name: "A", key: "1" }, zap.core.Label { name: "B", key: "2" }]
+    let project = zap.core.Project { name: "t", task: .Boxes, labels }
+    let items = [zap.core.Loaded { item: zap.core.Item { id: "i${i}", image: "p${i}.png" } } for i in 0..3u64]
+    let s = init(Props { start: std.json.encode(zap.core.Start { project, dataset: "d", marks: "...", items }) })
+    settle(mut s, mut c)
+    on(mut s, .Stage(web.ResizeEvent { width: 816.0, height: 616.0 }), mut c)
+    for i in 0..2u64 {
+        on(mut s, .Reply(s.pictures[i].check, .Ok(web.Response {})), mut c)
+        on(mut s, .Sized(i, web.ResizeEvent { width: 1600.0, height: 1200.0 }), mut c)
+    }
+    s
+}
+
+test "a held arrow key saves once, also when the next key comes at once" {
+    let c = web.Cmds.new<Msg>()
+    let s = drawing(mut c)
+    assert visible(s)
+    on(mut s, .Do(.NewBox), mut c)
+    on(mut s, .Choose(0u64), mut c)
+    assert s.queue.len() == 1u64
+    for _i in 0..10u64 { on(mut s, .Arrow(1.0, 0.0, false), mut c) }
+    assert s.queue.len() == 1u64
+    on(mut s, .Do(.Accept), mut c)
+    assert [u.event.r#type.clone() for u in s.queue] == ["draft", "draft", "save"]
+    assert s.queue[2].event.annotations == s.queue[1].event.annotations
+    assert s.queue[1].event.annotations != s.queue[0].event.annotations
+    // The next picture was measured before, so it is ready at once.
+    assert s.session.at == 1u64 && visible(s) && s.boxer.mark is .None
+}
+
+test "a box without a label is not left behind" {
+    let c = web.Cmds.new<Msg>()
+    let s = drawing(mut c)
+    on(mut s, .Do(.NewBox), mut c)
+    on(mut s, .Do(.Accept), mut c)
+    assert s.session.at == 0u64 && !s.hint.is_empty()
+    on(mut s, .Do(.Undo), mut c)
+    on(mut s, .Choose(0u64), mut c)
+    assert s.queue.is_empty() && s.hint == "Draw or choose a box first"
+    on(mut s, .Do(.Accept), mut c)
+    assert s.session.at == 1u64
+}
+
+test "arrow keys speed up only while held" {
+    assert nudge_by(1u64, 0.25) == 1.0 && nudge_by(5u64, 0.25) == 1.0
+    assert nudge_by(7u64, 0.25) == 8.0 && nudge_by(7u64, 3.0) == 2.0
+    assert nudge_by(500u64, 1.0) == 24.0
+}

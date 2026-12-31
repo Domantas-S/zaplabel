@@ -31,6 +31,20 @@ pub struct Annotation {
     pub end: Option<Place> = .None
     @std.Json(omit_empty)
     pub quote: Option<str> = .None
+    /// A box, in pixels of the picture as it is shown.
+    @std.Json(omit_empty)
+    pub x: Option<Place> = .None
+    @std.Json(omit_empty)
+    pub y: Option<Place> = .None
+    @std.Json(omit_empty)
+    pub width: Option<Place> = .None
+    @std.Json(omit_empty)
+    pub height: Option<Place> = .None
+    /// The size of that picture, to notice when the file was replaced, and for export.
+    @std.Json(omit_empty)
+    pub image_width: Option<Place> = .None
+    @std.Json(omit_empty)
+    pub image_height: Option<Place> = .None
 }
 
 /// `Open` covers items nobody has looked at and drafts that were not accepted yet.

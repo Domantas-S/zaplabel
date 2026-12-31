@@ -190,10 +190,10 @@ pub fn Session.choose(mut s: Session, i: u64) -> Option<Event> {
 }
 
 /// Whether the current item can be accepted as it is. With one label per item, it needs that label. A text
-/// can have nothing to mark.
+/// or picture can have nothing to mark.
 pub fn Session.can_accept(s: Session) -> bool {
     let .Some(l) = s.now() else { return false }
-    s.project.multi || s.project.task == .Spans || !l.state.annotations.is_empty()
+    s.project.multi || s.project.task != .Classify || !l.state.annotations.is_empty()
 }
 
 pub fn Session.accept(mut s: Session) -> Option<Event> {

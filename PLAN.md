@@ -11,7 +11,7 @@ Update this file whenever a decision changes, so new sessions start with the rig
 - [x] 2. Design
 - [x] 3. Classification (text and image)
 - [x] 4. Text spans
-- [ ] 5. Image regions
+- [ ] 5. Image regions (boxes done; polygons and keypoints next)
 - [ ] 6. Audio and video segments
 - [ ] 7. Export and model suggestions
 - [ ] 8. Release
@@ -67,13 +67,13 @@ blood build zap.dev.main -o target/zaplabel-dev --dev && ./target/zaplabel-dev
 Browser tests, each with its own server and dataset copy:
 
 ```sh
-fixtures/make-pictures.sh target/pictures                # once; for pictures and missing
+fixtures/make-pictures.sh target/pictures                # once; for pictures, missing and boxes
 fixtures/make-pictures.sh target/photos 4000:3000        # once; for photos
 blood build zap.e2e.main -o target/zaplabel-e2e
 target/zaplabel-e2e --test keys --chrome PATH_TO_CHROMIUM
 ```
 
-Tests: `keys`, `offline`, `closed`, `missing`, `spans`, `text`, `pictures`, `photos`. The last three measure speed, so run them one at a time with nothing else running. Build the app first. Screenshots go to `target/e2e/`.
+Tests: `keys`, `offline`, `closed`, `missing`, `spans`, `boxes`, `text`, `pictures`, `photos`. The last three measure speed, so run them one at a time with nothing else running. Build the app first. Screenshots go to `target/e2e/`.
 
 Needs `wasm-ld` on the PATH (Ubuntu: `lld-18`, linked as `wasm-ld`). In a Codespace, Blood may refuse `/tmp/blood-locks-<uid>` because of an inherited ACL. Fix: `sudo apt-get install acl && setfacl -b -k /tmp/blood-locks-$(id -u)`.
 
@@ -99,7 +99,7 @@ A project config lists the primitives in use, their labels, and the hotkey for e
 {"name":"support-messages","items":"items.jsonl","question":"Topic","multi":false,"labels":[{"name":"Billing"},{"name":"Delivery","key":"d"}],"keys":{"skip":"s"}}
 ```
 
-- `task` is `classify` (the default) for labels on the whole item, or `spans` for marks in a text.
+- `task` is `classify` (the default) for labels on the whole item, `spans` for marks in a text, or `boxes` for boxes on pictures.
 - `items` is a JSONL or CSV file with one row per item: `id`, and `text` or `image` (a path inside the folder). Without `items`, every image and `.txt` file in the folder is an item, and its path is its ID.
 - Every item needs a stable ID that does not depend on its position.
 - Label keys are `1` to `9` unless given. `keys` changes the hotkeys for actions. Two uses of one key are refused.
@@ -116,13 +116,19 @@ A project config lists the primitives in use, their labels, and the hotkey for e
 {"kind":"span","label":"Person","start":0,"end":13,"quote":"Zoë Lindqvist"}
 ```
 
+And a box like this. The size of the picture is there to notice a replaced file, and for export:
+
+```json
+{"kind":"box","label":"Bus","x":83,"y":120,"width":420,"height":360,"image_width":1600,"image_height":1200}
+```
+
 Rules:
 
 - The latest event for an item wins, because each one holds the item's whole state. Undo, skip and flag are events too. Never edit or delete old lines.
 - The browser creates `event_id`. The server ignores an ID it has already stored, so a retry is safe.
 - On startup, rebuild state from the file. If the last line is incomplete after a crash, report it and carry on without it.
 - Text offsets are Unicode code points, start inclusive and end exclusive, stored with the quoted text. Blood strings are UTF-8 bytes, so convert in one place in `core/` and test with emoji and accented text.
-- Region coordinates are pixels in the original image, not the scaled one on screen.
+- Region coordinates are pixels in the original image, not the scaled one on screen. A photo with a rotation mark counts as turned upright, the way it is shown. OpenCV reads it the same way, but Pillow needs `ImageOps.exif_transpose`.
 - Time ranges are seconds from the start of the media.
 
 ## Speed
@@ -149,6 +155,7 @@ Rules:
 | `C` | Select text by character or by word |
 | `Backspace` | Delete the selected region or span |
 | `+` / `-` | Zoom in / out |
+| `N` | Add a box in the middle of the view, to draw without a mouse |
 | `S` | Change playback speed |
 | `L` | Loop on or off |
 | `R` | Try again after an error |
@@ -304,6 +311,17 @@ Not tested: touch, Firefox, Safari.
 Boxes first: draw, move, resize, nudge with arrow keys, zoom and pan. Then polygons and keypoints.
 
 **Done when:** coordinates stay correct at every zoom level.
+
+**Result for boxes:** done. The browser test draws around coloured squares whose places are known. Zoomed in to 759%, a box is exact to the pixel. At 100% it is within one screen pixel. It also holds for a photo stored on its side.
+
+- `blood-web` cannot read an image's real size. We lay the picture out at full size once, out of sight, and measure it.
+- A drag inside the chosen box moves it, and anywhere else draws a new one. A click chooses the smallest box there. `Esc` unselects, to draw inside a chosen box.
+- An arrow key moves by one pixel, and speeds up while held. All moves in one go are saved, and undone, as one change.
+- Without a chosen box, the arrow keys move the view. The middle mouse button does too.
+- `Enter`, `J` and `K` refuse to leave a box without a label behind.
+- With only one label, a new box gets it at once.
+
+Not tested: touch, Firefox, Safari. There is no zoom with the mouse wheel yet.
 
 ### 6. Audio and video segments
 

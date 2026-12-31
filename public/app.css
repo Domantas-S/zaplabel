@@ -128,7 +128,28 @@ button:disabled { color: var(--muted); cursor: default; }
 .stage img { position: absolute; top: 50%; left: 50%; translate: -50% -50%; max-width: 100%; max-height: 100%; border-radius: 4px; visibility: hidden; }
 .stage img.now { z-index: 2; visibility: visible; }
 .stage img.soon { visibility: visible; }
+.stage .canvas { position: absolute; inset: 0; }
 .stage .cover { position: absolute; inset: 0; z-index: 1; background: var(--ground); }
+
+/* Boxes. Pictures are placed by the app, in screen pixels. Box colours are the same in both themes. */
+.stage.boxes { height: calc(100vh - var(--top) - 96px); align-self: start; pointer-events: auto; }
+.boxes .canvas { overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; }
+.boxes .canvas > * { pointer-events: none; }
+.boxes img { top: 0; left: 0; translate: none; max-width: none; max-height: none; }
+.boxes img.sharp { image-rendering: pixelated; }
+.boxes-layer { position: absolute; inset: 0; z-index: 2; }
+.box { position: absolute; outline: 3px solid var(--box); box-shadow: 0 0 0 5px #FFFFFF; --box: #16191A; }
+.box.blue { --box: #2F62C9; } .box.orange { --box: #A85200; } .box.teal { --box: #0B6F66; } .box.plum { --box: #7D3A93; }
+.box.on { outline-width: 4px; box-shadow: 0 0 0 6px #FFFFFF; background: color-mix(in srgb, var(--box) 14%, transparent); }
+.box.new { background: none; }
+.box-name { position: absolute; left: -3px; bottom: calc(100% + 3px); padding: 0 8px; background: var(--box); color: #FFFFFF; font: 600 16px/26px var(--sans); white-space: nowrap; }
+.box-name.inside { top: 0; bottom: auto; left: 0; }
+.handle { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 2px solid var(--key-ink); background: var(--key); }
+.caption { position: absolute; top: calc(100% + 2px); left: 0; right: 0; display: flex; align-items: center; gap: 0 4px; height: 44px; white-space: nowrap; }
+.caption .where, .caption .zoom { font: 500 14px/1.4 var(--mono); color: var(--muted); }
+.caption .where { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.caption .action:has(+ .action) { padding-right: 0; }
+.caption .zoom { min-width: 5ch; text-align: right; }
 
 .notice {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; width: 100%; max-width: 920px; min-height: 400px;
@@ -144,8 +165,8 @@ button:disabled { color: var(--muted); cursor: default; }
 .notice .action, .alarm .action { padding: 0 12px 0 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 
 /* Always there, so the item keeps its place when the message appears. */
-.alarm-room { grid-area: 3 / 1; align-self: end; z-index: 1; width: 100%; max-width: 820px; min-height: 78px; }
-.alarm { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 14px 16px 14px 20px; border-radius: 12px; background: var(--bad-ground); }
+.alarm-room { pointer-events: none; grid-area: 3 / 1; align-self: end; z-index: 1; width: 100%; max-width: 820px; min-height: 78px; }
+.alarm { pointer-events: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 14px 16px 14px 20px; border-radius: 12px; background: var(--bad-ground); }
 .alarm > div { flex: 1 1 380px; }
 .alarm .title { font-size: 16px; font-weight: 600; }
 

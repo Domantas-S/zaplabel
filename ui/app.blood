@@ -23,6 +23,8 @@ pub struct Picture {
     pub found: bool = false
     /// The browser knows its size, so it is on screen or ready to be.
     pub shown: bool = false
+    /// Its size on the page when it was first shown. With boxes, that is the picture's own size.
+    pub size: zap.core.Point = zap.core.Point { x: 0.0, y: 0.0 }
     pub failed: bool = false
     /// Changes the address, so that the browser asks again.
     pub tries: u64 = 0u64
@@ -56,6 +58,14 @@ pub struct State {
     pub hint: str = ""
     /// The selection in the current text, when the task is marking spans.
     pub pick: zap.core.Picker = zap.core.Picker {}
+    /// The boxes and the zoom, when the task is drawing boxes.
+    pub boxer: zap.core.Boxer = zap.core.Boxer {}
+    /// Room for the picture on screen.
+    pub stage: zap.core.Point = zap.core.Point { x: 0.0, y: 0.0 }
+    /// Arrow key presses since the last time a moved box was saved.
+    pub nudges: u64 = 0u64
+    /// Arrow key presses in a row so fast that the key must be held.
+    pub held: u64 = 0u64
     pub seed: u64 = 0u64
     pub seq: u64 = 0u64
     pub dev: bool = false
@@ -85,6 +95,15 @@ pub enum Msg {
     /// A mark was clicked in the list.
     Mark(u64)
     PreviousMark
+    /// An arrow key on a picture: right, down, and whether it changes the size.
+    Arrow(f64, f64, bool)
+    /// The arrow keys have been quiet for a moment, and for longer.
+    Released
+    Rested
+    Down(web.PointerEvent)
+    Pull(web.PointerEvent)
+    Up
+    Stage(web.ResizeEvent)
     Review(zap.core.Only)
     Stamp(web.ClockEvent)
     Reply(u64, Result<web.Response, web.NetError>)
@@ -117,6 +136,44 @@ pub fn init(move p: Props) -> State {
 }
 
 pub fn marks_spans(s: State) -> bool { s.session.project.task == .Spans }
+pub fn draws_boxes(s: State) -> bool { s.session.project.task == .Boxes }
+
+/// The chosen mark or box, as its place in the item's annotations.
+pub fn chosen(s: State) -> Option<u64> { if draws_boxes(s) { s.boxer.mark } else { s.pick.mark } }
+
+/// Starts with the whole picture when another one has come up.
+priv fn new_boxer(mut s: State) {
+    if !draws_boxes(s) { return }
+    let at = s.session.at
+    if s.boxer.at != at { s.boxer = zap.core.Boxer { at } }
+    if s.boxer.lens.ready() { return }
+    if picture(s, at) is .Some(p) && p.shown { s.boxer.lens = zap.core.Lens.new(s.stage, p.size) }
+}
+
+/// The place of picture `p` on the stage, once its size is known.
+pub fn placed(s: State, p: Picture) -> Option<zap.core.Rect> {
+    if !p.shown { return .None }
+    let lens = if p.at == s.boxer.at { s.boxer.lens } else { zap.core.Lens.new(s.stage, p.size) }
+    if !lens.ready() { return .None }
+    .Some(lens.to_screen(zap.core.Rect { x: 0.0, y: 0.0, w: p.size.x, h: p.size.y }))
+}
+
+/// Saves the new place of a box that was moved. This runs before anything else happens, so a move is
+/// never left behind.
+priv fn place_box(mut s: State, mut c: web.Cmds<Msg>) {
+    s.nudges = 0u64
+    if !draws_boxes(s) { return }
+    let e = s.session.place_box(mut s.boxer)
+    save(mut s, move e, s.session.at, mut c)
+}
+
+/// How far an arrow key moves a box, in picture pixels. One, or more and more while the key is held.
+fn nudge_by(held: u64, scale: f64) -> f64 {
+    if held < 6u64 { return 1.0 }
+    std.num.min(held - 5u64, 24u64).to_f64() * std.num.max(std.f64.round(1.0 / scale), 1.0)
+}
+
+priv fn stage_point(e: web.PointerEvent) -> zap.core.Point { zap.core.Point { x: e.local_x.to_f64(), y: e.local_y.to_f64() } }
 
 /// Starts at the first word when another text has come up.
 priv fn new_picker(mut s: State) {
@@ -181,7 +238,7 @@ pub fn drawn_ahead(s: State, p: Picture) -> bool {
 pub fn visible(s: State) -> bool {
     let .Some(l) = s.session.now() else { return false }
     if l.item.image.is_empty() { return true }
-    if picture(s, s.session.at) is .Some(p) { p.shown && !p.failed } else { false }
+    if picture(s, s.session.at) is .Some(p) { p.shown && !p.failed && (!draws_boxes(s) || s.boxer.lens.ready()) } else { false }
 }
 
 /// Queues an event. It is sent once the browser has said what time it is.
@@ -249,6 +306,11 @@ priv fn act(mut s: State, a: zap.core.Action, mut c: web.Cmds<Msg>) {
         return
     }
     let at = s.session.at
+    // A box without a label would be gone.
+    if s.boxer.unlabelled() && (a == .Accept || a == .Next || a == .Previous) {
+        s.hint = "Label the new box first, or delete it"
+        return
+    }
     match a {
         .Accept => {
             if !visible(s) { c.skip_draw(); return }
@@ -258,8 +320,10 @@ priv fn act(mut s: State, a: zap.core.Action, mut c: web.Cmds<Msg>) {
         .Next => s.session.next(),
         .Previous => s.session.previous(),
         .Undo => {
+            if s.boxer.unlabelled() { s.boxer.clear(); return }
             let e = s.session.undo()
             s.pick.mark = .None
+            s.boxer.clear()
             save(mut s, move e, s.session.at, mut c)
         },
         .Skip => save(mut s, s.session.skip(), at, mut c),
@@ -268,23 +332,32 @@ priv fn act(mut s: State, a: zap.core.Action, mut c: web.Cmds<Msg>) {
         .NextMark => go_to_mark(mut s, false, mut c),
         .Delete => {
             if s.session.at_end() { c.skip_draw(); return }
-            if s.pick.mark is .None { s.hint = "Choose a marked text first"; return }
-            let e = s.session.unmark(mut s.pick)
+            if s.boxer.unlabelled() { s.boxer.clear(); return }
+            let .Some(i) = chosen(s) else {
+                s.hint = if draws_boxes(s) { "Choose a box first" } else { "Choose a marked text first" }
+                return
+            }
+            s.pick.mark = .None
+            s.boxer.clear()
+            let e = s.session.remove_mark(i)
             save(mut s, move e, at, mut c)
         },
         .Characters => {
             let .Some(l) = s.session.now() else { c.skip_draw(); return }
             s.pick.toggle_characters(l.item.text)
         },
+        .NewBox => if visible(s) { s.boxer.add() } else { c.skip_draw() },
+        .ZoomIn => if visible(s) { s.boxer.zoom(marks(s), true) } else { c.skip_draw() },
+        .ZoomOut => if visible(s) { s.boxer.zoom(marks(s), false) } else { c.skip_draw() },
         .Help => s.help = true,
-        .Close => s.session.only = .All,
+        .Close => if s.boxer.mark is .Some(_) || s.boxer.unlabelled() { s.boxer.clear() } else { s.session.only = .All },
     }
 }
 
 priv fn go_to_mark(mut s: State, back: bool, mut c: web.Cmds<Msg>) {
     let all = marks(s)
     if all.is_empty() { s.hint = "Nothing is marked yet"; return }
-    s.pick.next_mark(all, back)
+    if draws_boxes(s) { s.boxer.next(all, back) } else { s.pick.next_mark(all, back) }
     show_cursor(mut c)
 }
 
@@ -308,6 +381,13 @@ priv fn retry_picture(mut s: State, mut c: web.Cmds<Msg>) {
 
 pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
     let at = s.session.at
+    match msg {
+        .Do(_) | .Choose(_) | .Mark(_) | .PreviousMark | .Review(_) | .Down(_) | .Up | .Rested => {
+            if msg is .Up { s.boxer.release(marks(s)) }
+            place_box(mut s, mut c)
+        },
+        _ => {},
+    }
     match move msg {
         .Do(a) => {
             if s.recovering { c.skip_draw(); return }
@@ -321,12 +401,52 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             show_cursor(mut c)
         },
         .Word(i, extend) => { s.hint = ""; s.pick.select(i, extend) },
-        .Mark(i) => { s.hint = ""; s.pick.choose_mark(marks(s), i); show_cursor(mut c) },
+        .Mark(i) => { s.hint = ""; 
+            if draws_boxes(s) { s.boxer.choose(marks(s), i) } else { s.pick.choose_mark(marks(s), i) }
+            show_cursor(mut c)
+        },
         .PreviousMark => if s.help { c.skip_draw() } else { s.hint = ""; go_to_mark(mut s, true, mut c) },
+        .Arrow(dx, dy, size) => {
+            if s.help || !visible(s) { c.skip_draw(); return }
+            s.hint = ""
+            s.nudges += 1u64
+            s.held += 1u64
+            s.boxer.nudge(marks(s), dx, dy, nudge_by(s.held, s.boxer.lens.scale()), size)
+        },
+        .Released => { s.held = 0u64; c.skip_draw() },
+        .Rested => {},
+        .Down(e) => {
+            if s.help || !visible(s) || (e.button != 0u8 && e.button != 1u8) { c.skip_draw(); return }
+            s.hint = ""
+            c.set_pointer_capture(.Select("#stage"), e.pointer_id)
+            s.boxer.press(marks(s), stage_point(e), e.button == 1u8)
+        },
+        .Pull(e) => {
+            if s.boxer.drag == .Idle { c.skip_draw(); return }
+            s.boxer.pull(marks(s), stage_point(e))
+        },
+        .Up => {
+            // With one label there is nothing to choose.
+            if s.boxer.unlabelled() && s.session.project.labels.len() == 1u64 {
+                let e = s.session.label_box(mut s.boxer, 0u64)
+                save(mut s, move e, at, mut c)
+            }
+        },
+        .Stage(size) => {
+            let stage = zap.core.Point { x: size.width.to_f64(), y: size.height.to_f64() }
+            if stage == s.stage { c.skip_draw(); return }
+            s.stage = stage
+            s.boxer.lens.resize(stage)
+        },
         .Choose(i) => {
             if s.recovering || s.help || !visible(s) { c.skip_draw(); return }
             s.hint = ""
-            let e = if marks_spans(s) { s.session.mark(mut s.pick, i) } else { s.session.choose(i) }
+            if draws_boxes(s) && s.boxer.current(marks(s)) is .None { s.hint = "Draw or choose a box first"; return }
+            let e = match s.session.project.task {
+                .Classify => s.session.choose(i),
+                .Spans => s.session.mark(mut s.pick, i),
+                .Boxes => s.session.label_box(mut s.boxer, i),
+            }
             save(mut s, move e, at, mut c)
         },
         .Review(only) => if s.help { c.skip_draw() } else { s.session.review(only) },
@@ -342,6 +462,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             let .Some(k) = find_picture(s, i) else { c.skip_draw(); return }
             if size.width < 1.0 || s.pictures[k].shown { c.skip_draw(); return }
             s.pictures[k].shown = true
+            s.pictures[k].size = zap.core.Point { x: std.f64.round(size.width.to_f64()), y: std.f64.round(size.height.to_f64()) }
             s.pictures[k].failed = false
         },
         .Stuck(i) => if find_picture(s, i) is .Some(k) && !s.pictures[k].shown { s.pictures[k].failed = true },
@@ -367,8 +488,11 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         },
     }
     new_picker(mut s)
+    new_boxer(mut s)
     if s.session.at == at { return }
     settle(mut s, mut c)
+    // This picture may have been measured while it was still the next one.
+    new_boxer(mut s)
     c.scroll_to(0.0, 0.0)
     // The frame after the next one starts once the new item has been painted.
     if s.dev && !s.timing { s.timing = true; c.request_frame("frame") }
@@ -394,11 +518,30 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
                 sub.shortcut("ArrowRight", .Step(true, shift), o)
                 sub.shortcut("ArrowLeft", .Step(false, shift), o)
             }
+        }
+        if draws_boxes(s) {
+            for shift in [false, true] {
+                let o = web.ShortcutOptions { shift, repeat: true }
+                sub.shortcut("ArrowRight", .Arrow(1.0, 0.0, shift), o)
+                sub.shortcut("ArrowLeft", .Arrow(-1.0, 0.0, shift), o)
+                sub.shortcut("ArrowDown", .Arrow(0.0, 1.0, shift), o)
+                sub.shortcut("ArrowUp", .Arrow(0.0, -1.0, shift), o)
+            }
+            // Plus without Shift, on keyboards where both are on one key.
+            if s.session.project.keys.zoom_in == "+" { sub.shortcut("=", .Do(.ZoomIn)) }
+        }
+        if marks_spans(s) || draws_boxes(s) {
             sub.shortcut(s.session.project.keys.next_mark, .PreviousMark, web.ShortcutOptions { shift: true })
         }
     }
     if !s.pictures.is_empty() && visible(s) && s.warm != .Some(s.session.at) {
         sub.after("warm-${s.session.at}", std.time.millis(30), .Warm(s.session.at))
+    }
+    if draws_boxes(s) {
+        // The element is there from the first picture on.
+        if !s.pictures.is_empty() { sub.resize("stage", .Select("#stage")) { e => .Stage(e) } }
+        if s.held > 0u64 { sub.after("released-${s.nudges}", std.time.millis(90), .Released) }
+        if s.nudges > 0u64 { sub.after("rested-${s.nudges}", std.time.millis(400), .Rested) }
     }
     sub.clock("stamp") { t => .Stamp(t) }
     sub.storage(storage_key(s)) { move v => .Recover(move v) }

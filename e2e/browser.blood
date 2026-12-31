@@ -136,8 +136,9 @@ pub fn Tab.key(mut t: Tab, key: str, shift: bool = false)
 pub fn Tab.click(mut t: Tab, x: u64, y: u64)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
 {
-    for kind in ["mousePressed", "mouseReleased"] {
-        let _ = t.call("Input.dispatchMouseEvent", "{\"type\":\"${kind}\",\"x\":${x},\"y\":${y},\"button\":\"left\",\"clickCount\":1}")?
+    for step in [("mousePressed", 1u64), ("mouseReleased", 0u64)] {
+        let (kind, held) = step
+        let _ = t.call("Input.dispatchMouseEvent", "{\"type\":\"${kind}\",\"x\":${x},\"y\":${y},\"button\":\"left\",\"buttons\":${held},\"clickCount\":1}")?
     }
 }
 

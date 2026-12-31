@@ -1,0 +1,351 @@
+/// Drawing, moving and labelling boxes on a picture, and zooming in on it. Boxes are in pixels of the
+/// original picture. Only `Lens` knows about the screen.
+namespace zap.core
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Point { pub x: f64, pub y: f64 }
+
+/// Which part of the picture is on screen, and how large.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Lens {
+    /// The room on screen.
+    pub stage: Point = Point { x: 0.0, y: 0.0 }
+    /// The picture's own size.
+    pub image: Point = Point { x: 0.0, y: 0.0 }
+    /// 1 shows the whole picture.
+    pub zoom: f64 = 1.0
+    /// The place in the picture at the middle of the stage.
+    pub middle: Point = Point { x: 0.0, y: 0.0 }
+}
+
+/// Room around the picture, so that handles at its edge can be reached.
+const MARGIN: f64 = 8.0
+/// How near a handle the mouse has to be, in screen pixels.
+const REACH: f64 = 10.0
+/// The mouse has to move this far before it is a drag and not a click.
+const SLACK: f64 = 4.0
+
+pub fn Lens.new(stage: Point, image: Point) -> Lens {
+    Lens { stage, image, middle: Point { x: image.x / 2.0, y: image.y / 2.0 } }
+}
+
+pub fn Lens.ready(l: Lens) -> bool { l.stage.x > MARGIN * 2.0 && l.stage.y > MARGIN * 2.0 && l.image.x >= 1.0 && l.image.y >= 1.0 }
+
+/// Screen pixels per picture pixel.
+pub fn Lens.scale(l: Lens) -> f64 {
+    if !l.ready() { return 1.0 }
+    let fit = std.num.min((l.stage.x - MARGIN * 2.0) / l.image.x, (l.stage.y - MARGIN * 2.0) / l.image.y)
+    std.num.min(fit, 1.0) * l.zoom
+}
+
+/// A box in the picture as a box on the stage.
+pub fn Lens.to_screen(l: Lens, r: Rect) -> Rect {
+    let k = l.scale()
+    Rect { x: l.stage.x / 2.0 + (r.x - l.middle.x) * k, y: l.stage.y / 2.0 + (r.y - l.middle.y) * k, w: r.w * k, h: r.h * k }
+}
+
+/// A place on the stage as a place in the picture, not rounded and maybe outside it.
+pub fn Lens.to_image(l: Lens, p: Point) -> Point {
+    let k = l.scale()
+    Point { x: l.middle.x + (p.x - l.stage.x / 2.0) / k, y: l.middle.y + (p.y - l.stage.y / 2.0) / k }
+}
+
+/// Keeps the picture on the stage, or in the middle when there is room to spare.
+priv fn Lens.settle(mut l: Lens) {
+    let k = l.scale()
+    l.middle.x = settle_axis(l.middle.x, l.image.x, l.stage.x / k)
+    l.middle.y = settle_axis(l.middle.y, l.image.y, l.stage.y / k)
+}
+
+priv fn settle_axis(middle: f64, image: f64, seen: f64) -> f64 {
+    if seen >= image { return image / 2.0 }
+    let slack = MARGIN * seen / 100.0
+    std.num.clamp(middle, seen / 2.0 - slack, image - seen / 2.0 + slack)
+}
+
+pub fn Lens.resize(mut l: Lens, stage: Point) { l.stage = stage; l.settle() }
+
+/// Zooms one step in or out around `at`.
+pub fn Lens.zoom_by(mut l: Lens, closer: bool, at: Point) {
+    let to = if closer { l.zoom * 1.5 } else { l.zoom / 1.5 }
+    // 32 screen pixels for one picture pixel is close enough.
+    if closer && l.scale() * 1.5 > 32.0 { return }
+    l.zoom = if to < 1.01 { 1.0 } else { to }
+    l.middle = at
+    l.settle()
+}
+
+/// Moves the view by a part of what is visible.
+pub fn Lens.pan(mut l: Lens, dx: f64, dy: f64) {
+    let k = l.scale()
+    l.middle.x += dx * l.stage.x / k * 0.1
+    l.middle.y += dy * l.stage.y / k * 0.1
+    l.settle()
+}
+
+/// Moves the view as little as possible to show `r`.
+fn Lens.reveal(mut l: Lens, r: Rect) {
+    let k = l.scale()
+    l.middle.x = show_axis(l.middle.x, r.x, r.w, (l.stage.x - MARGIN * 2.0) / k)
+    l.middle.y = show_axis(l.middle.y, r.y, r.h, (l.stage.y - MARGIN * 2.0) / k)
+    l.settle()
+}
+
+priv fn show_axis(middle: f64, from: f64, size: f64, seen: f64) -> f64 {
+    if size >= seen { return from + size / 2.0 }
+    std.num.clamp(middle, from + size - seen / 2.0, from + seen / 2.0)
+}
+
+/// The box between two corners, in whole pixels, inside the picture and at least one pixel wide and high.
+pub fn rect_between(a: Point, b: Point, image: Point) -> Rect {
+    let (x, w) = side(a.x, b.x, image.x)
+    let (y, h) = side(a.y, b.y, image.y)
+    Rect { x, y, w, h }
+}
+
+priv fn side(a: f64, b: f64, max: f64) -> (f64, f64) {
+    let lo = std.num.clamp(std.f64.round(std.num.min(a, b)), 0.0, max - 1.0)
+    let hi = std.num.clamp(std.f64.round(std.num.max(a, b)), lo + 1.0, max)
+    (lo, hi - lo)
+}
+
+priv fn Rect.holds(r: Rect, p: Point) -> bool { p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h }
+
+fn Rect.middle(r: Rect) -> Point { Point { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 } }
+
+/// Moves without changing the size, and stops at the edge of the picture.
+priv fn Rect.moved(r: Rect, dx: f64, dy: f64, image: Point) -> Rect {
+    Rect {
+        x: std.num.clamp(std.f64.round(r.x + dx), 0.0, std.num.max(image.x - r.w, 0.0)),
+        y: std.num.clamp(std.f64.round(r.y + dy), 0.0, std.num.max(image.y - r.h, 0.0)),
+        w: r.w,
+        h: r.h,
+    }
+}
+
+/// What the mouse is doing. Places are in the picture.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Drag {
+    Idle
+    /// The button is down but has not moved yet.
+    Pressed { from: Point }
+    Draw { from: Point }
+    Move { from: Point, was: Rect }
+    /// `side_x` and `side_y`: 0 for the left or top edge, 2 for the right or bottom, 1 for neither.
+    Size { side_x: u8, side_y: u8, was: Rect }
+    Pan { from: Point }
+}
+
+/// The boxes of one picture as the user works on them.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Boxer {
+    /// The item this belongs to.
+    pub at: u64 = 0u64
+    pub lens: Lens = Lens {}
+    /// The chosen box, as its place in the item's annotations.
+    pub mark: Option<u64> = .None
+    /// A new box without a label. With a chosen box, that box's new place, which is not saved yet.
+    pub shape: Option<Rect> = .None
+    pub drag: Drag = .Idle
+}
+
+/// The place of a box. None for other kinds, and for numbers that make no sense.
+pub fn box_of(a: Annotation) -> Option<Rect> {
+    if a.kind != "box" { return .None }
+    let .Some(x) = a.x else { return .None }
+    let .Some(y) = a.y else { return .None }
+    let .Some(w) = a.width else { return .None }
+    let .Some(h) = a.height else { return .None }
+    if !(w.value > 0.0) || !(h.value > 0.0) { return .None }
+    .Some(Rect { x: x.value, y: y.value, w: w.value, h: h.value })
+}
+
+/// Whether the picture still has the size it had when the box was drawn.
+pub fn same_picture(a: Annotation, image: Point) -> bool {
+    let .Some(w) = a.image_width else { return true }
+    let .Some(h) = a.image_height else { return true }
+    w.value == image.x && h.value == image.y
+}
+
+/// The box that the keys work on: a new one, or the chosen one.
+pub fn Boxer.current(b: Boxer, marks: [Annotation]) -> Option<Rect> {
+    if b.shape is .Some(r) { return .Some(r) }
+    let .Some(i) = b.mark else { return .None }
+    if i < marks.len() { box_of(marks[i]) } else { .None }
+}
+
+/// A new box that has no label yet.
+pub fn Boxer.unlabelled(b: Boxer) -> bool { b.mark is .None && b.shape is .Some(_) }
+
+pub fn Boxer.clear(mut b: Boxer) { b.mark = .None; b.shape = .None; b.drag = .Idle }
+
+pub fn Boxer.choose(mut b: Boxer, marks: [Annotation], i: u64) {
+    if i >= marks.len() { return }
+    b.clear()
+    b.mark = .Some(i)
+    if box_of(marks[i]) is .Some(r) { b.lens.reveal(r) }
+}
+
+pub fn Boxer.next(mut b: Boxer, marks: [Annotation], back: bool) {
+    let n = marks.len()
+    if n == 0u64 { return }
+    let to = match b.mark {
+        .Some(i) => if back { (i + n - 1u64) % n } else { (i + 1u64) % n },
+        .None => if back { n - 1u64 } else { 0u64 },
+    }
+    b.choose(marks, to)
+}
+
+/// Puts a new box in the middle of what is visible, for drawing without a mouse.
+pub fn Boxer.add(mut b: Boxer) {
+    let l = b.lens
+    let k = l.scale()
+    let (w, h) = (std.num.min(l.stage.x / k, l.image.x) / 8.0, std.num.min(l.stage.y / k, l.image.y) / 8.0)
+    b.clear()
+    b.shape = .Some(rect_between(
+        Point { x: l.middle.x - w, y: l.middle.y - h },
+        Point { x: l.middle.x + w, y: l.middle.y + h },
+        l.image,
+    ))
+}
+
+/// Moves the current box, or its right and bottom edges with `size`. Without a box, moves the view.
+pub fn Boxer.nudge(mut b: Boxer, marks: [Annotation], dx: f64, dy: f64, by: f64, size: bool) {
+    let .Some(r) = b.current(marks) else { b.lens.pan(dx, dy); return }
+    let image = b.lens.image
+    let to = if size {
+        rect_between(
+            Point { x: r.x, y: r.y },
+            Point { x: std.num.max(r.x + r.w + dx * by, r.x + 1.0), y: std.num.max(r.y + r.h + dy * by, r.y + 1.0) },
+            image,
+        )
+    } else {
+        r.moved(dx * by, dy * by, image)
+    }
+    b.shape = .Some(to)
+    b.lens.reveal(to)
+}
+
+/// Zooms around the current box, or the middle of the view.
+pub fn Boxer.zoom(mut b: Boxer, marks: [Annotation], closer: bool) {
+    let at = if b.current(marks) is .Some(r) { r.middle() } else { b.lens.middle }
+    b.lens.zoom_by(closer, at)
+}
+
+/// The handle of the current box near `p`, a place on the stage.
+priv fn Boxer.handle_at(b: Boxer, r: Rect, p: Point) -> Option<(u8, u8)> {
+    let s = b.lens.to_screen(r)
+    let best: Option<(u8, u8)> = .None
+    let nearest = REACH
+    for i in 0u8..3u8 {
+        for j in 0u8..3u8 {
+            if i == 1u8 && j == 1u8 { continue }
+            let d = std.num.max(std.f64.abs(s.x + s.w * i.to_f64() / 2.0 - p.x), std.f64.abs(s.y + s.h * j.to_f64() / 2.0 - p.y))
+            if d < nearest { nearest = d; best = .Some((i, j)) }
+        }
+    }
+    best
+}
+
+/// The mouse button went down at `p` on the stage. `pan` is for the middle button.
+pub fn Boxer.press(mut b: Boxer, marks: [Annotation], p: Point, pan: bool) {
+    let at = b.lens.to_image(p)
+    if pan { b.drag = .Pan { from: at }; return }
+    if b.current(marks) is .Some(r) && b.handle_at(r, p) is .Some(h) {
+        b.drag = .Size { side_x: h.0, side_y: h.1, was: r }
+    } else {
+        b.drag = .Pressed { from: at }
+    }
+}
+
+/// The mouse moved to `p` with the button down.
+pub fn Boxer.pull(mut b: Boxer, marks: [Annotation], p: Point) {
+    let at = b.lens.to_image(p)
+    let image = b.lens.image
+    if b.drag is .Pressed { from } {
+        let far = std.num.max(std.f64.abs(at.x - from.x), std.f64.abs(at.y - from.y)) * b.lens.scale()
+        if far < SLACK { return }
+        if b.current(marks) is .Some(was) && was.holds(from) {
+            b.drag = .Move { from, was }
+        } else {
+            b.clear()
+            b.drag = .Draw { from }
+        }
+    }
+    match b.drag {
+        .Idle | .Pressed { .. } => {},
+        .Draw { from } => b.shape = .Some(rect_between(from, at, image)),
+        .Move { from, was } => b.shape = .Some(was.moved(at.x - from.x, at.y - from.y, image)),
+        .Size { side_x, side_y, was } => {
+            let (x0, x1) = if side_x == 0u8 { (at.x, was.x + was.w) } else if side_x == 2u8 { (was.x, at.x) } else { (was.x, was.x + was.w) }
+            let (y0, y1) = if side_y == 0u8 { (at.y, was.y + was.h) } else if side_y == 2u8 { (was.y, at.y) } else { (was.y, was.y + was.h) }
+            b.shape = .Some(rect_between(Point { x: x0, y: y0 }, Point { x: x1, y: y1 }, image))
+        },
+        .Pan { from } => {
+            b.lens.middle.x += from.x - at.x
+            b.lens.middle.y += from.y - at.y
+            b.lens.settle()
+        },
+    }
+}
+
+/// The button was let go. A click without a drag chooses the smallest box there, or none.
+pub fn Boxer.release(mut b: Boxer, marks: [Annotation]) {
+    if b.drag is .Pressed { from } {
+        let hit: Option<u64> = .None
+        let least = 0.0
+        for i in 0..marks.len() {
+            let .Some(r) = box_of(marks[i]) else { continue }
+            if r.holds(from) && (hit is .None || r.w * r.h < least) { hit = .Some(i); least = r.w * r.h }
+        }
+        b.clear()
+        b.mark = hit
+    }
+    b.drag = .Idle
+}
+
+/// Gives a new box its label, or changes the label of the chosen one.
+pub fn Session.label_box(mut s: Session, mut b: Boxer, label: u64) -> Option<Event> {
+    if label >= s.project.labels.len() { return .None }
+    let name = s.project.labels[label].name.clone()
+    let .Some(l) = s.now() else { return .None }
+    let marks = l.state.annotations.clone()
+    let .Some(r) = b.current(marks) else { return .None }
+    if b.mark is .Some(i) {
+        marks[i] = box_mark(name, r, b.lens.image)
+    } else {
+        b.mark = .Some(marks.len())
+        marks.push(box_mark(name, r, b.lens.image))
+    }
+    b.shape = .None
+    s.put_marks(move marks)
+}
+
+/// Records the new place of the chosen box, if it moved.
+pub fn Session.place_box(mut s: Session, mut b: Boxer) -> Option<Event> {
+    let .Some(i) = b.mark else { return .None }
+    let .Some(r) = b.shape else { return .None }
+    b.shape = .None
+    let .Some(l) = s.now() else { return .None }
+    let marks = l.state.annotations.clone()
+    if i >= marks.len() || box_of(marks[i]) == .Some(r) { return .None }
+    let name = marks[i].label.clone()
+    marks[i] = box_mark(name, r, b.lens.image)
+    s.put_marks(move marks)
+}
+
+priv fn box_mark(label: str, r: Rect, image: Point) -> Annotation {
+    Annotation {
+        kind: "box",
+        label: label.clone(),
+        x: .Some(Place { value: r.x }),
+        y: .Some(Place { value: r.y }),
+        width: .Some(Place { value: r.w }),
+        height: .Some(Place { value: r.h }),
+        image_width: .Some(Place { value: image.x }),
+        image_height: .Some(Place { value: image.y }),
+    }
+}

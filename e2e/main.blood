@@ -4,7 +4,7 @@ namespace zap.e2e
 
 @derive(cli.Command)
 pub struct Args {
-    @cli.Command(long: "test", help: "text, pictures, photos, offline, closed, keys, missing or spans")
+    @cli.Command(long: "test", help: "text, pictures, photos, offline, closed, keys, missing, spans or boxes")
     pub which: str
     @cli.Command(long: "chrome", help: "Path to Chromium")
     pub chrome: str
@@ -466,12 +466,168 @@ priv fn test_spans(mut t: Tab, s: Server, shots: str)
     t.wait("Halden")?
 }
 
+/// The place on the page of a corner in the picture. The stage is at 24, 102 in a window of 1280 by 800.
+priv fn on_page(l: zap.core.Lens, x: f64, y: f64) -> (u64, u64) {
+    let r = l.to_screen(zap.core.Rect { x, y, w: 1.0, h: 1.0 })
+    (std.f64.round(r.x + 24.0).to_u64(), std.f64.round(r.y + 102.0).to_u64())
+}
+
+priv fn box_in(s: Server, item: str, i: u64) -> zap.core.Annotation needs { std.sys.Fs } fails { Failed } {
+    let all = read_log(s.data)?.state(item).annotations
+    if i >= all.len() { fail Failed { what: "${item} has ${all.len()} boxes" } }
+    all[i].clone()
+}
+
+/// Checks a saved box against where the colour is in the picture.
+priv fn expect_box(a: zap.core.Annotation, label: str, x: f64, y: f64, w: f64, h: f64, off: f64) fails { Failed } {
+    let r = zap.core.box_of(a) ?? zap.core.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    let far = std.num.max(
+        std.num.max(std.f64.abs(r.x - x), std.f64.abs(r.y - y)),
+        std.num.max(std.f64.abs(r.x + r.w - x - w), std.f64.abs(r.y + r.h - y - h)),
+    )
+    expect(a.label == label && far <= off, "wanted ${label} at ${x}, ${y}, ${w} × ${h}, got ${a.label} at ${r.x}, ${r.y}, ${r.w} × ${r.h}")?
+}
+
+/// Draws boxes around the coloured ones in the pictures, whose places are known.
+priv fn test_boxes(mut t: Tab, s: Server, shots: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, tls.Tls } fails { Failed }
+{
+    t.wait("Picture: 1600 × 1200 px")?
+    let lens = zap.core.Lens.new(zap.core.Point { x: 968.0, y: 618.0 }, zap.core.Point { x: 1600.0, y: 1200.0 })
+    // Picture 1 has red at 83, 120. One screen pixel is about two in the picture.
+    t.drag(on_page(lens, 83.0, 120.0), on_page(lens, 503.0, 480.0))?
+    t.wait("New box. Press a key")?
+    t.shot("${shots}/boxes-new.png")?
+    t.key("1")?
+    t.wait("Red chosen")?
+    wait_saved(mut t)?
+    let first = box_in(s, "pictures/001.jpg", 0u64)?
+    expect_box(first, "Red", 83.0, 120.0, 420.0, 360.0, 2.0)?
+    // Single presses move by exactly one pixel.
+    let r = zap.core.box_of(first) ?? zap.core.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    for step in [("ArrowRight", false), ("ArrowRight", false), ("ArrowDown", false), ("ArrowRight", true), ("ArrowUp", true)] {
+        t.key(step.0, step.1)?
+        std.time.sleep(std.time.millis(150))
+    }
+    std.time.sleep(std.time.millis(500))
+    wait_saved(mut t)?
+    expect_box(box_in(s, "pictures/001.jpg", 0u64)?, "Red", r.x + 2.0, r.y + 1.0, r.w + 1.0, r.h - 1.0, 0.0)?
+    t.key("Enter")?
+
+    // Picture 2 has blue at 900, 94. Zoomed in, a box drawn around its corner is exact.
+    t.wait("2 / 100")?
+    t.wait("Drag to draw")?
+    t.drag(on_page(lens, 900.0, 94.0), on_page(lens, 1360.0, 414.0))?
+    t.key("2")?
+    t.wait("Blue chosen")?
+    let b = zap.core.Boxer { lens }
+    let rough = zap.core.box_of({ wait_saved(mut t)?; box_in(s, "pictures/002.jpg", 0u64)? })
+    b.shape = rough
+    for _i in 0..5u64 { t.key("+", true)?; b.zoom([], true) }
+    t.wait("759%")?
+    t.shot("${shots}/boxes-zoomed.png")?
+    t.key("Escape")?
+    // The view is on the middle of the blue box. Go to its top left corner with the arrow keys.
+    for _i in 0..8u64 { t.key("ArrowUp")?; b.lens.pan(0.0, -1.0) }
+    for _i in 0..9u64 { t.key("ArrowLeft")?; b.lens.pan(-1.0, 0.0) }
+    let (from, to) = (on_page(b.lens, 900.0, 94.0), on_page(b.lens, 930.0, 114.0))
+    t.drag(from, to)?
+    t.key("4")?
+    t.wait("Green chosen")?
+    t.shot("${shots}/boxes-corner.png")?
+    wait_saved(mut t)?
+    expect_box(box_in(s, "pictures/002.jpg", 1u64)?, "Green", 900.0, 94.0, 30.0, 20.0, 0.0)?
+    for _i in 0..5u64 { t.key("-")? }
+    t.wait("100%")?
+    // A drag that ends outside the picture stops at its edge.
+    t.key("Escape")?
+    let start = on_page(lens, 1200.0, 900.0)
+    t.drag(start, (1270u64, 790u64))?
+    t.key("3")?
+    t.wait("3 on this item")?
+    t.shot("${shots}/boxes.png")?
+    t.shot("${shots}/boxes-dark.png", "dark")?
+    wait_saved(mut t)?
+    expect_box(box_in(s, "pictures/002.jpg", 2u64)?, "Yellow", 1200.0, 900.0, 400.0, 300.0, 2.0)?
+    // Pull a handle, then drag the box by its middle.
+    t.drag(start, on_page(lens, 1300.0, 1000.0))?
+    t.drag(on_page(lens, 1450.0, 1100.0), on_page(lens, 1250.0, 1000.0))?
+    wait_saved(mut t)?
+    expect_box(box_in(s, "pictures/002.jpg", 2u64)?, "Yellow", 1100.0, 900.0, 300.0, 200.0, 4.0)?
+    t.key("Backspace")?
+    t.wait("2 on this item")?
+    t.key("z")?
+    t.wait("3 on this item")?
+    t.key("Enter")?
+
+    // Without a mouse: add a box, move it, resize it and label it.
+    t.wait("3 / 100")?
+    t.wait("Drag to draw")?
+    t.key("n")?
+    t.wait("New box. Press a key")?
+    t.key("Enter")?
+    t.wait("Label the new box first")?
+    // As fast as a held key, so it speeds up.
+    for _i in 0..30u64 { t.key("ArrowLeft")? }
+    t.key("ArrowDown", true)?
+    t.key("1")?
+    t.key("Enter")?
+    t.wait("4 / 100")?
+    wait_saved(mut t)?
+    let moved = zap.core.box_of(box_in(s, "pictures/003.jpg", 0u64)?) ?? zap.core.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    expect(moved.x < 400.0, "the held key moved the box only to ${moved.x}")?
+    // Picture 4 is stored on its side, like many phone photos. Yellow is at 160, 644 in the file, and at
+    // 176, 160 the way it is shown.
+    t.wait("Picture: 1200 × 1600 px")?
+    let tall = zap.core.Lens.new(lens.stage, zap.core.Point { x: 1200.0, y: 1600.0 })
+    t.drag(on_page(tall, 176.0, 160.0), on_page(tall, 556.0, 680.0))?
+    t.key("3")?
+    t.wait("Yellow chosen")?
+    t.shot("${shots}/boxes-turned.png")?
+    wait_saved(mut t)?
+    expect_box(box_in(s, "pictures/004.jpg", 0u64)?, "Yellow", 176.0, 160.0, 380.0, 520.0, 3.0)?
+    t.key("?", true)?
+    t.wait("Add a box in the middle")?
+    t.shot("${shots}/boxes-keys.png")?
+    t.key("Escape")?
+
+    t.go("http://127.0.0.1:${s.port}/")?
+    t.wait("All saved")?
+    t.key("k")?
+    t.key("k")?
+    t.wait("3 on this item")?
+    t.key("Tab")?
+    t.wait("Blue chosen")?
+    // Chromium ignored a click only milliseconds after the page was loaded.
+    std.time.sleep(std.time.millis(1000))
+    t.click(300u64, 700u64)?
+    t.wait("Drag to draw")?
+    // Smaller boxes are chosen first when they overlap.
+    let inside = on_page(lens, 915.0, 104.0)
+    t.click(inside.0, inside.1)?
+    t.wait("Green chosen")?
+}
+
 priv fn copy_dataset(from: str, to: str) needs { std.sys.Process, std.sys.Fs } fails { Failed } {
     std.sys.Fs.remove_tree(to) ?? ()
     let cmd = std.sys.command("cp")
     for a in ["-r", from.clone(), to.clone()] { std.sys.arg(mut cmd, a) }
     let _ = std.sys.Process.run(cmd) catch { _ => fail Failed { what: "could not copy ${from}" } }
     std.sys.Fs.remove("${to}/labels.jsonl") ?? ()
+}
+
+/// Adds the mark that says "turn this a quarter to the right" to a JPEG file (Exif orientation 6).
+priv fn turn_picture(path: str) needs { std.sys.Fs } fails { Failed } {
+    let old = std.sys.Fs.read(path) catch { _ => fail Failed { what: "no ${path}" } }
+    let mark: [u8; 36] = [
+        0xFFu8, 0xE1u8, 0u8, 34u8, 'E', 'x', 'i', 'f', 0u8, 0u8, 'M', 'M', 0u8, 42u8, 0u8, 0u8, 0u8, 8u8,
+        0u8, 1u8, 1u8, 0x12u8, 0u8, 3u8, 0u8, 0u8, 0u8, 1u8, 0u8, 6u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    ]
+    let new: Vec<u8> = []
+    for b in old[0u64..2u64] { new.push(b) }
+    for b in mark { new.push(b) }
+    for b in old[2u64..old.len()] { new.push(b) }
+    std.sys.Fs.write(path, new) catch { _ => fail Failed { what: "could not write ${path}" } }
 }
 
 priv fn run_test(args: Args)
@@ -484,13 +640,18 @@ priv fn run_test(args: Args)
     let work = "${args.shots}/run-${args.which}"
     std.sys.Fs.make_dir_all(work) catch { _ => fail Failed { what: "could not make ${work}" } }
     let from = match args.which {
-        "pictures" | "missing" => "target/pictures",
+        "pictures" | "missing" | "boxes" => "target/pictures",
         "photos" => "target/photos",
         "spans" => "fixtures/interviews",
         _ => "fixtures/messages",
     }
     let data = "${work}/data"
     copy_dataset("${args.root}/${from}", data)?
+    if args.which == "boxes" {
+        let config = "{\"name\":\"coloured-boxes\",\"task\":\"boxes\",\"labels\":[{\"name\":\"Red\"},{\"name\":\"Blue\"},{\"name\":\"Yellow\"},{\"name\":\"Green\"}]}"
+        std.sys.Fs.write("${data}/zaplabel.json", std.bytes.of_str(config)) catch { _ => fail Failed { what: "could not write the config" } }
+    }
+    if args.which == "boxes" { turn_picture("${data}/pictures/004.jpg")? }
     if args.which == "missing" {
         std.sys.Fs.remove("${data}/pictures/002.jpg") ?? ()
         std.sys.Fs.write("${data}/pictures/002.jpg", std.bytes.of_str("not a picture")) ?? ()
@@ -517,6 +678,7 @@ priv fn run_test(args: Args)
         "keys" => try test_keys(mut t, s, args.shots),
         "missing" => try test_missing(mut t, s, args.shots),
         "spans" => try test_spans(mut t, s, args.shots),
+        "boxes" => try test_boxes(mut t, s, args.shots),
         _ => .Err(Failed { what: "there is no such test" }),
     }
     Server.stop(move s)

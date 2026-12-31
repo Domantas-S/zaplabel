@@ -126,7 +126,7 @@ priv fn before(a: Annotation, b: Annotation) -> bool {
 }
 
 /// The labels of the current item as a new state. Changing a finished item leaves it finished.
-priv fn Session.put_marks(mut s: Session, move marks: Vec<Annotation>) -> Option<Event> {
+fn Session.put_marks(mut s: Session, move marks: Vec<Annotation>) -> Option<Event> {
     let .Some(l) = s.now() else { return .None }
     let done = l.state.status == .Done
     let state = ItemState { status: if done { .Done } else { .Open }, flagged: l.state.flagged, annotations: move marks }
@@ -166,6 +166,10 @@ pub fn Session.mark(mut s: Session, mut p: Picker, label: u64) -> Option<Event> 
 pub fn Session.unmark(mut s: Session, mut p: Picker) -> Option<Event> {
     let .Some(i) = p.mark else { return .None }
     p.mark = .None
+    s.remove_mark(i)
+}
+
+pub fn Session.remove_mark(mut s: Session, i: u64) -> Option<Event> {
     let .Some(l) = s.now() else { return .None }
     let marks = [l.state.annotations[k].clone() for k in 0..l.state.annotations.len() if k != i]
     s.put_marks(move marks)

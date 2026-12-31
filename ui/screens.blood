@@ -24,7 +24,7 @@ priv fn plain_button(mut v: web.View<Msg>, key: str, class: str, move msg: Msg, 
 priv fn action_button(mut v: web.View<Msg>, s: State, a: zap.core.Action, text: str) {
     for h in s.session.project.keys.table(s.session.project.task) {
         if h.action != a { continue }
-        plain_button(mut v, "do-${text}", "action", .Do(a), false) { v =>
+        plain_button(mut v, "do-${h.key}-${text}", "action", .Do(a), false) { v =>
             cap(mut v, h.key)
             v.text(text)
         }
@@ -113,22 +113,11 @@ priv fn draw_notice(mut v: web.View<Msg>, title: str, path: str, text: str, bad:
 }
 
 priv fn draw_pictures(s: State, mut v: web.View<Msg>) {
+    let boxes = draws_boxes(s)
     v.div(class: "stage") { v =>
-        // The coming pictures are already here, so the browser has them ready. The nearest are even drawn,
-        // behind the cover.
-        for p in s.pictures {
-            if !p.found { continue }
-            let id = "picture-${p.at}-${p.tries}"
-            v.el("img", key: id, id: id) { v =>
-                if p.at == s.session.at && !p.failed { v.class("now") } else if drawn_ahead(s, p) { v.class("soon") }
-                v.attr("src", if p.tries == 0u64 { "/image/${p.at}" } else { "/image/${p.at}?try=${p.tries}" })
-                v.attr("alt", "")
-                // The current picture appears together with its labels. The others must not hold up a frame.
-                v.attr("decoding", if p.at == s.session.at { "sync" } else { "async" })
-                v.attr("draggable", "false")
-            }
-        }
-        v.div(class: "cover") { _v => }
+        if boxes { v.class("boxes") }
+        v.div(class: "canvas", id: "stage") { v => draw_canvas(s, mut v) }
+        if boxes && visible(s) { draw_caption(s, mut v) }
         let .Some(l) = s.session.now() else { return }
         if picture(s, s.session.at) is .Some(p) && p.failed {
             let why = if p.found {
@@ -146,6 +135,94 @@ priv fn draw_pictures(s: State, mut v: web.View<Msg>) {
             draw_notice(mut v, "Loading the picture", l.item.image, "The labels turn on when you can see it. You can move to another item in the meantime.", false) { _v => }
         }
     }
+}
+
+priv fn px(x: f64) -> str { "${std.text.fmt_f64_fixed(x, 2u64)}px" }
+
+priv fn whole(x: f64) -> str { std.text.fmt_f64_fixed(x, 0u64) }
+
+priv fn place_style(r: zap.core.Rect) -> str { "left:${px(r.x)};top:${px(r.y)};width:${px(r.w)};height:${px(r.h)}" }
+
+/// One box. `r` is on the stage. The lines are outside it, so its inner edge is the edge that counts.
+priv fn draw_box(mut v: web.View<Msg>, r: zap.core.Rect, tint: str, name: str, on: bool) {
+    v.div(class: "box") { v =>
+        v.class(tint)
+        if on { v.class("on") }
+        v.attr("style", place_style(r))
+        if !name.is_empty() {
+            v.span(class: "box-name") { v =>
+                // No room above a box at the top.
+                if r.y < 30.0 { v.class("inside") }
+                v.text(name)
+            }
+        }
+        if !on { return }
+        for x in [0u64, 1u64, 2u64] {
+            for y in [0u64, 1u64, 2u64] {
+                if x == 1u64 && y == 1u64 { continue }
+                v.span(class: "handle") { v => v.attr("style", "left:${x * 50u64}%;top:${y * 50u64}%") }
+            }
+        }
+    }
+}
+
+priv fn draw_boxes(s: State, mut v: web.View<Msg>) {
+    let all = marks(s)
+    let lens = s.boxer.lens
+    let now = s.boxer.current(all)
+    for i in 0..all.len() {
+        if s.boxer.mark == .Some(i) || !zap.core.same_picture(all[i], lens.image) { continue }
+        if zap.core.box_of(all[i]) is .Some(r) { draw_box(mut v, lens.to_screen(r), tint(s, all[i].label), all[i].label, false) }
+    }
+    if now is .Some(r) {
+        let name = chosen_label(s)
+        draw_box(mut v, lens.to_screen(r), if name.is_empty() { "new" } else { tint(s, name) }, name, true)
+    }
+}
+
+/// Where the current box is, and the zoom.
+priv fn draw_caption(s: State, mut v: web.View<Msg>) {
+    v.div(class: "caption") { v =>
+        let name = chosen_label(s)
+        let what = if s.boxer.current(marks(s)) is .Some(r) {
+            "${if name.is_empty() { "New box" } else { name }}: ${whole(r.x)}, ${whole(r.y)}, size ${whole(r.w)} × ${whole(r.h)} px"
+        } else {
+            "Picture: ${whole(s.boxer.lens.image.x)} × ${whole(s.boxer.lens.image.y)} px"
+        }
+        v.span(class: "where") { v => v.text(what) }
+        action_button(mut v, s, .ZoomOut, "")
+        action_button(mut v, s, .ZoomIn, "Zoom")
+        v.span(class: "zoom") { v => v.text("${whole(s.boxer.lens.zoom * 100.0)}%") }
+    }
+}
+
+priv fn draw_canvas(s: State, mut v: web.View<Msg>) {
+    let boxes = draws_boxes(s)
+    if boxes {
+        v.on(web.POINTER_DOWN, web.Listen { prevent: true }) { e => .Some(.Down(e)) }
+        v.on(web.POINTER_MOVE) { e => if e.buttons == 0u16 { .None } else { .Some(.Pull(e)) } }
+        v.on(web.POINTER_UP) { _e => .Some(.Up) }
+        v.on(web.POINTER_CANCEL) { _e => .Some(.Up) }
+    }
+    // The coming pictures are already here, so the browser has them ready. The nearest are even drawn,
+    // behind the cover.
+    for p in s.pictures {
+        if !p.found { continue }
+        let id = "picture-${p.at}-${p.tries}"
+        v.el("img", key: id, id: id) { v =>
+            if p.at == s.session.at && !p.failed { v.class("now") } else if drawn_ahead(s, p) { v.class("soon") }
+            v.attr("src", if p.tries == 0u64 { "/image/${p.at}" } else { "/image/${p.at}?try=${p.tries}" })
+            v.attr("alt", "")
+            // The current picture appears together with its labels. The others must not hold up a frame.
+            v.attr("decoding", if p.at == s.session.at { "sync" } else { "async" })
+            v.attr("draggable", "false")
+            // Until its size is known, the picture is laid out at full size, out of sight.
+            if boxes && placed(s, p) is .Some(r) { v.attr("style", place_style(r)) }
+            if p.at == s.session.at && s.boxer.lens.scale() >= 4.0 { v.class("sharp") }
+        }
+    }
+    v.div(class: "cover") { _v => }
+    if boxes && visible(s) { v.div(class: "boxes-layer") { v => draw_boxes(s, mut v) } }
 }
 
 priv fn draw_text(at: u64, text: str, mut v: web.View<Msg>) {
@@ -239,11 +316,20 @@ priv fn selection_text(s: State) -> str {
     if n == 1u64 { "1 ${what} selected. Press a key to label it" } else { "${n} ${what}s selected. Press a key to label them" }
 }
 
+priv fn box_text(s: State) -> str {
+    let name = chosen_label(s)
+    if !name.is_empty() { return "${name} chosen. Press a key to change its label" }
+    if s.boxer.unlabelled() { return "New box. Press a key to label it" }
+    "Drag to draw a box, then press a key"
+}
+
 /// Every mark on the item, in reading order.
 priv fn draw_marks(s: State, mut v: web.View<Msg>) {
     let all = marks(s)
     if all.is_empty() { return }
     let .Some(l) = s.session.now() else { return }
+    let boxes = draws_boxes(s)
+    let now = chosen(s)
     v.h2(class: "marks-title") { v =>
         v.text("${all.len()} on this item. ")
         cap(mut v, s.session.project.keys.next_mark)
@@ -252,14 +338,16 @@ priv fn draw_marks(s: State, mut v: web.View<Msg>) {
     v.div(class: "marks") { v =>
         for i in 0..all.len() {
             let a = all[i]
-            let fits = zap.core.still_fits(l.item.text, a)
+            let fits = if boxes { zap.core.same_picture(a, s.boxer.lens.image) || !visible(s) } else { zap.core.still_fits(l.item.text, a) }
             plain_button(mut v, "mark-${i}", "mark", .Mark(i), false) { v =>
-                if s.pick.mark == .Some(i) { v.class("on") }
-                v.aria(.Pressed(s.pick.mark == .Some(i)))
+                if now == .Some(i) { v.class("on") }
+                v.aria(.Pressed(now == .Some(i)))
                 v.span(class: "swatch") { v => v.class(tint(s, a.label)) }
-                v.el("span", class: "quote", dir: .Auto) { v => v.text(a.quote ?? "") }
+                v.el("span", class: "quote", dir: .Auto) { v =>
+                    if zap.core.box_of(a) is .Some(r) { v.text("${whole(r.w)} × ${whole(r.h)}") } else { v.text(a.quote ?? "") }
+                }
                 v.span(class: "name") { v => v.text(a.label) }
-                if !fits { v.span(class: "moved") { v => v.text("The text has changed since") } }
+                if !fits { v.span(class: "moved") { v => v.text(if boxes { "The picture has changed since" } else { "The text has changed since" }) } }
             }
         }
     }
@@ -304,14 +392,14 @@ priv fn draw_unsaved(s: State, mut v: web.View<Msg>) {
 
 /// The label of the chosen mark, or nothing.
 priv fn chosen_label(s: State) -> str {
-    let .Some(i) = s.pick.mark else { return "" }
+    let .Some(i) = chosen(s) else { return "" }
     let all = marks(s)
     if i < all.len() { all[i].label.clone() } else { "" }
 }
 
 priv fn draw_label(s: State, mut v: web.View<Msg>, i: u64, off: bool) {
     let l = s.session.project.labels[i]
-    let spans = marks_spans(s)
+    let spans = s.session.project.task != .Classify
     let on = if spans { chosen_label(s) == l.name } else { s.session.has_label(l.name) }
     plain_button(mut v, "label-${i}", "label", .Choose(i), off) { v =>
         if on { v.class("on") }
@@ -345,19 +433,23 @@ priv fn draw_rail(s: State, mut v: web.View<Msg>) {
         }
         let off = !visible(s)
         let project = s.session.project
-        let spans = marks_spans(s)
+        let (spans, boxes) = (marks_spans(s), draws_boxes(s))
         v.h2 { v =>
-            if spans { v.class("two-lines") }
-            v.text(if spans { selection_text(s) } else if project.multi { "${project.question}, choose all that apply" } else { project.question.clone() })
+            if spans || boxes { v.class("two-lines") }
+            v.text(if spans { selection_text(s) } else if boxes { box_text(s) } else if project.multi { "${project.question}, choose all that apply" } else { project.question.clone() })
         }
         for i in 0..project.labels.len() { draw_label(s, mut v, i, off) }
-        if spans { draw_marks(s, mut v) }
+        if spans || boxes { draw_marks(s, mut v) }
         v.div(class: "actions") { v =>
             action_button(mut v, s, .Accept, "Next")
             action_button(mut v, s, .Undo, "Undo")
             action_button(mut v, s, .Skip, "Skip")
             let flagged = zap.core.is_flagged(s.session.marks[s.session.at])
             action_button(mut v, s, .Flag, if flagged { "Unflag" } else { "Flag" })
+            if boxes {
+                action_button(mut v, s, .Delete, "Delete")
+                action_button(mut v, s, .NewBox, "New box")
+            }
             if spans {
                 action_button(mut v, s, .Delete, "Delete")
                 action_button(mut v, s, .Characters, if s.pick.characters { "Words" } else { "Characters" })
@@ -373,7 +465,10 @@ priv fn draw_help_row(mut v: web.View<Msg>, keys: [str], what: str) {
     }
 }
 
-priv fn is_for_spans(a: zap.core.Action) -> bool { a == .NextMark || a == .Delete || a == .Characters }
+/// Whether the key list shows `a` with the task, and not under "Every item".
+priv fn is_for_task(a: zap.core.Action) -> bool {
+    match a { .NextMark | .Delete | .Characters | .NewBox | .ZoomIn | .ZoomOut => true, _ => false }
+}
 
 priv fn draw_help(s: State, mut v: web.View<Msg>) {
     v.div(class: "scrim", key: "help-list") { v =>
@@ -391,7 +486,7 @@ priv fn draw_help(s: State, mut v: web.View<Msg>) {
                     v.h3 { v => v.text("Every item") }
                     v.dl { v =>
                         for h in s.session.project.keys.table(s.session.project.task) {
-                            if !is_for_spans(h.action) { draw_help_row(mut v, [h.key.clone()], h.what) }
+                            if !is_for_task(h.action) { draw_help_row(mut v, [h.key.clone()], h.what) }
                         }
                     }
                 }
@@ -406,9 +501,20 @@ priv fn draw_help(s: State, mut v: web.View<Msg>) {
                             draw_help_row(mut v, ["ArrowLeft", "ArrowRight"], "Move the cursor")
                             draw_help_row(mut v, ["Shift", "ArrowLeft", "ArrowRight"], "Select more or less")
                             for h in s.session.project.keys.table(.Spans) {
-                                if is_for_spans(h.action) { draw_help_row(mut v, [h.key.clone()], h.what) }
+                                if is_for_task(h.action) { draw_help_row(mut v, [h.key.clone()], h.what) }
                             }
                             draw_help_row(mut v, ["Shift", s.session.project.keys.next_mark.clone()], "Go to the previous marked text")
+                        }
+                    }
+                    if draws_boxes(s) {
+                        v.h3 { v => v.text("Boxes") }
+                        v.dl { v =>
+                            draw_help_row(mut v, ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"], "Move the box, or the view")
+                            draw_help_row(mut v, ["Shift", "ArrowLeft", "ArrowRight"], "Resize the box, also with up and down")
+                            for h in s.session.project.keys.table(.Boxes) {
+                                if is_for_task(h.action) { draw_help_row(mut v, [h.key.clone()], h.what) }
+                            }
+                            draw_help_row(mut v, ["Shift", s.session.project.keys.next_mark.clone()], "Go to the previous box")
                         }
                     }
                     v.h3 { v => v.text("At the end") }

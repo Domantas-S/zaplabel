@@ -350,3 +350,138 @@ test "items from JSONL and CSV" {
     let r: Result<(), Problem> = try check_items([Item { id: "a", text: "x" }, Item { id: "a", text: "y" }], .Classify)
     assert r == .Err(Problem { text: "the id \"a\" is there twice" })
 }
+
+priv fn boxer(zoom: u64) -> Boxer {
+    // The picture is shown at a quarter of its size: (816 - 16) / 3200.
+    let b = Boxer { lens: Lens.new(Point { x: 816.0, y: 616.0 }, Point { x: 3200.0, y: 2400.0 }) }
+    for _i in 0..zoom { b.zoom([], true) }
+    b
+}
+
+priv fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.001 }
+
+test "the whole picture fits, and small ones are not enlarged" {
+    let l = boxer(0u64).lens
+    assert near(l.scale(), 0.25)
+    let whole = l.to_screen(Rect { x: 0.0, y: 0.0, w: 3200.0, h: 2400.0 })
+    assert near(whole.x, 8.0) && near(whole.y, 8.0) && near(whole.w, 800.0)
+    assert near(Lens.new(Point { x: 816.0, y: 616.0 }, Point { x: 64.0, y: 64.0 }).scale(), 1.0)
+}
+
+test "places stay the same at every zoom level" {
+    let r = Rect { x: 1501.0, y: 1203.0, w: 77.0, h: 41.0 }
+    for zoom in 0u64..12u64 {
+        let b = boxer(zoom)
+        b.lens.reveal(r)
+        let s = b.lens.to_screen(r)
+        let a = b.lens.to_image(Point { x: s.x, y: s.y })
+        let z = b.lens.to_image(Point { x: s.x + s.w, y: s.y + s.h })
+        assert rect_between(a, z, b.lens.image) == r
+        // Drawing between the same places on screen gives the same box. Too small to draw when zoomed out.
+        if s.h < SLACK * 2.0 { continue }
+        b.press([], Point { x: s.x, y: s.y }, false)
+        b.pull([], Point { x: s.x + s.w, y: s.y + s.h })
+        b.release([])
+        assert b.unlabelled()
+        assert b.shape == .Some(r)
+    }
+}
+
+test "zooming out ends at the whole picture" {
+    let b = boxer(5u64)
+    b.lens.pan(100.0, -100.0)
+    for _i in 0..9u64 { b.zoom([], false) }
+    assert b.lens == boxer(0u64).lens
+    let far = boxer(40u64)
+    assert far.lens.scale() <= 32.0 && far.lens.scale() > 20.0
+}
+
+priv fn boxes_session() -> Session {
+    let labels: Vec<Label> = [Label { name: "A", key: "1" }, Label { name: "B", key: "2" }]
+    let items: Vec<Loaded> = [Loaded { item: Item { id: "i", image: "a.png" } }]
+    Session.new(Start { project: Project { name: "t", task: .Boxes, labels }, marks: ".", items })
+}
+
+priv fn drag(mut b: Boxer, marks: [Annotation], x0: f64, y0: f64, x1: f64, y1: f64) {
+    b.press(marks, Point { x: x0, y: y0 }, false)
+    b.pull(marks, Point { x: x1, y: y1 })
+    b.release(marks)
+}
+
+priv fn boxes(s: Session) -> Vec<Annotation> { let .Some(l) = s.now() else { return [] }; l.state.annotations.clone() }
+
+test "a box is drawn, labelled, moved, resized and deleted" {
+    let (s, b) = (boxes_session(), boxer(0u64))
+    drag(mut b, boxes(s), 108.0, 108.0, 208.0, 158.0)
+    assert b.shape == .Some(Rect { x: 400.0, y: 400.0, w: 400.0, h: 200.0 })
+    let .Some(e) = s.label_box(mut b, 0u64) else { assert false; return }
+    assert std.json.encode(e.annotations[0]) == "{\"kind\":\"box\",\"label\":\"A\",\"x\":400,\"y\":400,\"width\":400,\"height\":200,\"image_width\":3200,\"image_height\":2400}"
+    // Inside the chosen box a drag moves it.
+    drag(mut b, boxes(s), 150.0, 130.0, 160.0, 120.0)
+    let _ = s.place_box(mut b)
+    assert box_of(boxes(s)[0]) == .Some(Rect { x: 440.0, y: 360.0, w: 400.0, h: 200.0 })
+    // The left edge pulled past the right one turns the box around.
+    drag(mut b, boxes(s), 118.0, 123.0, 228.0, 123.0)
+    let _ = s.place_box(mut b)
+    assert box_of(boxes(s)[0]) == .Some(Rect { x: 840.0, y: 360.0, w: 40.0, h: 200.0 })
+    b.nudge(boxes(s), -1.0, 0.0, 1.0, false)
+    b.nudge(boxes(s), 0.0, 1.0, 5.0, true)
+    let _ = s.place_box(mut b)
+    assert box_of(boxes(s)[0]) == .Some(Rect { x: 839.0, y: 360.0, w: 40.0, h: 205.0 })
+    assert s.place_box(mut b) is .None
+    let _ = s.label_box(mut b, 1u64)
+    assert boxes(s).len() == 1u64 && boxes(s)[0].label == "B"
+    let _ = s.remove_mark(0u64)
+    assert boxes(s).is_empty()
+    let _ = s.undo()
+    assert boxes(s).len() == 1u64
+}
+
+test "boxes stay inside the picture" {
+    let (s, b) = (boxes_session(), boxer(0u64))
+    drag(mut b, [], 700.0, 500.0, 5000.0, 5000.0)
+    assert b.shape == .Some(Rect { x: 2768.0, y: 1968.0, w: 432.0, h: 432.0 })
+    let _ = s.label_box(mut b, 0u64)
+    b.nudge(boxes(s), 1.0, 1.0, 50.0, false)
+    b.nudge(boxes(s), 1.0, 0.0, 50.0, true)
+    assert b.shape == .Some(Rect { x: 2768.0, y: 1968.0, w: 432.0, h: 432.0 })
+    b.nudge(boxes(s), -1.0, -1.0, 9000.0, true)
+    assert b.shape == .Some(Rect { x: 2768.0, y: 1968.0, w: 1.0, h: 1.0 })
+}
+
+test "a click chooses the smallest box, and outside boxes chooses none" {
+    let (s, b) = (boxes_session(), boxer(0u64))
+    drag(mut b, boxes(s), 108.0, 108.0, 308.0, 308.0)
+    let _ = s.label_box(mut b, 0u64)
+    b.clear()
+    drag(mut b, boxes(s), 150.0, 150.0, 200.0, 200.0)
+    let _ = s.label_box(mut b, 1u64)
+    drag(mut b, boxes(s), 600.0, 500.0, 601.0, 500.0)
+    assert b.mark is .None && b.shape is .None
+    drag(mut b, boxes(s), 170.0, 170.0, 170.0, 170.0)
+    assert b.mark == .Some(1u64)
+    drag(mut b, boxes(s), 120.0, 170.0, 120.0, 170.0)
+    assert b.mark == .Some(0u64)
+    b.next(boxes(s), false)
+    assert b.mark == .Some(1u64)
+}
+
+test "a new box from the keyboard is in the middle of the view" {
+    let b = boxer(2u64)
+    b.add()
+    assert b.unlabelled()
+    let .Some(r) = b.current([]) else { assert false; return }
+    assert near(r.middle().x, 1600.0) && near(r.middle().y, 1200.0)
+}
+
+test "the middle button moves the view and keeps the box" {
+    let b = boxer(4u64)
+    b.add()
+    let was = b
+    b.press([], Point { x: 400.0, y: 300.0 }, true)
+    b.pull([], Point { x: 300.0, y: 250.0 })
+    b.release([])
+    let k = was.lens.scale()
+    assert near(b.lens.middle.x, was.lens.middle.x + 100.0 / k) && near(b.lens.middle.y, was.lens.middle.y + 50.0 / k)
+    assert b.shape == was.shape
+}

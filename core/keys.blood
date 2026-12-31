@@ -13,16 +13,21 @@ pub struct Keys {
     pub skip: str = "x"
     pub flag: str = "f"
     pub retry: str = "r"
-    /// These three are only for texts with spans.
+    /// For spans and boxes.
     pub next_mark: str = "Tab"
     pub delete: str = "Backspace"
+    /// Only for spans.
     pub characters: str = "c"
+    /// Only for boxes.
+    pub new_box: str = "n"
+    pub zoom_in: str = "+"
+    pub zoom_out: str = "-"
     pub help: str = "?"
     pub close: str = "Escape"
 }
 
 @derive(Copy, Eq, Show)
-pub enum Action { Accept, Next, Previous, Undo, Skip, Flag, Retry, NextMark, Delete, Characters, Help, Close }
+pub enum Action { Accept, Next, Previous, Undo, Skip, Flag, Retry, NextMark, Delete, Characters, NewBox, ZoomIn, ZoomOut, Help, Close }
 
 @derive(Eq, Show)
 pub struct Hotkey {
@@ -50,6 +55,13 @@ pub fn Keys.table(k: Keys, task: Task) -> Vec<Hotkey> {
         t.push(Hotkey { action: .Delete, key: k.delete.clone(), what: "Delete the marked text" })
         t.push(Hotkey { action: .Characters, key: k.characters.clone(), what: "Select by character, or by word again" })
     }
+    if task == .Boxes {
+        t.push(Hotkey { action: .NextMark, key: k.next_mark.clone(), what: "Go to the next box" })
+        t.push(Hotkey { action: .Delete, key: k.delete.clone(), what: "Delete the box" })
+        t.push(Hotkey { action: .NewBox, key: k.new_box.clone(), what: "Add a box in the middle" })
+        t.push(Hotkey { action: .ZoomIn, key: k.zoom_in.clone(), what: "Zoom in" })
+        t.push(Hotkey { action: .ZoomOut, key: k.zoom_out.clone(), what: "Zoom out" })
+    }
     t
 }
 
@@ -57,6 +69,7 @@ pub fn Keys.table(k: Keys, task: Task) -> Vec<Hotkey> {
 pub fn key_name(key: str) -> str {
     match key {
         "Escape" => "Esc",
+        "-" => "−",
         " " => "Space",
         "Backspace" => "Bksp",
         "ArrowLeft" => "←",
