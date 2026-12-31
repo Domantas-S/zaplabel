@@ -1,0 +1,11 @@
+/// Dev server with hot reload.
+Package {
+    name: "zap.dev"
+    src: "."
+    entry: "zap.dev.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "web.dev", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "cbeb26ddccb50a23d7de113132fde259622b6a6a", path: "pkg/web/dev" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio], allow_ffi: true }
+    ]
+}

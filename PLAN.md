@@ -1,0 +1,237 @@
+# Zaplabel: project plan
+
+A very fast, keyboard-driven tool for humans to label datasets of text, images, audio and video. It runs locally first.
+
+Update this file whenever a decision changes, so new sessions start with the right context.
+
+## Status
+
+- [x] 0. Repo and Blood setup
+- [ ] 1. Risk test
+- [ ] 2. Design
+- [ ] 3. Classification (text and image)
+- [ ] 4. Text spans
+- [ ] 5. Image regions
+- [ ] 6. Audio and video segments
+- [ ] 7. Export and model suggestions
+- [ ] 8. Release
+
+Pinned versions: Blood `0.0.29`, `blood-web` commit `cbeb26ddccb50a23d7de113132fde259622b6a6a`. Move both together, because each `blood-web` commit is tied to one Blood version.
+
+## Decisions
+
+| Area | Decision | Reason |
+|---|---|---|
+| Language | Blood for everything: server, UI, import, export, tests | The point of the project |
+| Labelling UI | Runs in the browser, written in Blood with `blood-web` and compiled to WebAssembly | The browser still decodes images and plays media for us |
+| JavaScript | We write none. `blood-web` ships its own small runtime, which is fine | A browser needs some JavaScript to load WebAssembly |
+| Label storage | Append-only `labels.jsonl` | Simple undo, readable without our code, survives a Blood bug |
+| Deployment | Local tool bound to `127.0.0.1` | Data stays private, no network delay |
+| Users in v1 | One annotator, no login | Keeps the first version small |
+
+Blood is early pre-alpha, with no compatibility promise before 1.0. Its TLS and cryptography are unaudited, so it must never face the internet directly. `blood-web` is also experimental and could change or disappear, so keep the label logic separate from the UI code.
+
+## Repo layout
+
+```text
+.claude/
+  settings.json        registers the hook
+  hooks/check.sh       runs `blood check` after .blood edits
+  skills/blood/        Blood's skill, from the pinned version
+workspace.blood        members, version pin, access grants
+core/                  data types, label state, undo, offsets (pure, no UI or I/O)
+ui/                    labelling screen, using blood-web
+wasm/                  browser entry point
+server/                HTTP, files, labels.jsonl, import, export
+dev/                   dev server with hot reload
+public/                CSS
+fixtures/              small sample datasets, one per data type
+CLAUDE.md
+PLAN.md
+```
+
+This follows `examples/fullstack-todo` in the `blood-web` repo, which is the main reference for wiring the parts together.
+
+## Build and run
+
+```sh
+blood build zap.wasm.bw_call -o target/app.wasm --emit cdylib --target wasm32-unknown-unknown --opt z --lto full
+blood build zap.server.main -o target/zaplabel && ./target/zaplabel          # http://127.0.0.1:8545
+
+# Hot reload for ui/, server/ and public/. Restart it after editing core/.
+curl -fsSL https://raw.githubusercontent.com/anomalyco/blood-web/cbeb26ddccb50a23d7de113132fde259622b6a6a/js/blood-dev.js --create-dirs -o target/js/blood-dev.js
+blood build zap.dev.main -o target/zaplabel-dev --dev && ./target/zaplabel-dev
+```
+
+Needs `wasm-ld` on the PATH (Ubuntu: `lld-18`, linked as `wasm-ld`). In a Codespace, Blood may refuse `/tmp/blood-locks-<uid>` because of an inherited ACL. Fix: `sudo apt-get install acl && setfacl -b -k /tmp/blood-locks-$(id -u)`.
+
+## Tasks are built from five primitives
+
+One labelling screen, five primitives. Do not build a separate screen per task.
+
+| Primitive | Covers |
+|---|---|
+| Choice | Single or multi-label classification, ratings, A/B preference |
+| Span | Entities in text, time ranges in audio and video |
+| Region | Boxes, polygons, keypoints |
+| Text | Transcription, captions, corrections |
+| Relation | Links between spans or regions |
+
+A project config lists the primitives in use, their labels, and the hotkey for each label.
+
+## Data
+
+**Input:** a folder of files, or a JSONL/CSV file with one row per item. Every item needs a stable ID that does not depend on its position.
+
+**Labels:** each save appends one event to `labels.jsonl`:
+
+```json
+{"event_id":"c1f0...","type":"save","item_id":"doc-42","time":"2026-12-31T10:00:00Z","annotations":[{"kind":"span","label":"PERSON","start":0,"end":12,"quote":"Ada Lovelace"}]}
+```
+
+Rules:
+
+- The latest event for an item wins. Undo, skip and flag are events too. Never edit or delete old lines.
+- The browser creates `event_id`. The server ignores an ID it has already stored, so a retry is safe.
+- On startup, rebuild state from the file. If the last line is incomplete after a crash, report it and carry on without it.
+- Text offsets are Unicode code points, start inclusive and end exclusive, stored with the quoted text. Blood strings are UTF-8 bytes, so convert in one place in `core/` and test with emoji and accented text.
+- Region coordinates are pixels in the original image, not the scaled one on screen.
+- Time ranges are seconds from the start of the media.
+
+## Speed
+
+- Preload the next 5 to 10 items. Images can be preloaded by rendering the coming ones hidden.
+- On submit, show the next item immediately and save in the background.
+- Queue failed saves, retry them, and show an unsaved count. Never lose a label silently.
+- Target: next preloaded item visible within 50 ms of the keypress at the 95th percentile. Measure it in the app and show it in a dev-only overlay.
+
+## Default hotkeys
+
+| Key | Action |
+|---|---|
+| `1`-`9` | Apply or arm a label |
+| `Enter` | Accept and go to next |
+| `J` / `K` | Next / previous item |
+| Arrows | Act inside the item: move the word cursor, nudge a box, step through media |
+| `Shift` + arrows | Extend the text selection, or resize a box |
+| `Z` | Undo |
+| `X` | Skip |
+| `F` | Flag for review |
+| `Space` | Play or pause media |
+| `Tab` | Cycle through regions or spans |
+| `Backspace` | Delete the selected region or span |
+| `?` | Show all hotkeys |
+
+Single-key hotkeys are off while a text field has focus. Users can remap keys in the project config.
+
+## Steps
+
+### 0. Repo and Blood setup
+
+Set up Blood from https://github.com/anomalyco/blood and read its skill.
+
+1. Show the install script to the user before running it. WebAssembly builds also need `wasm-ld`, which is part of LLVM.
+2. Pin Blood with `toolchain: "0.0.29"` in `workspace.blood`.
+3. Copy `skills/blood/` from the matching version of the Blood repo to `.claude/skills/blood/`. Show it to the user before committing.
+4. Read the `blood-web` README and `examples/fullstack-todo` at the pinned commit.
+5. Create the workspace with the layout above. Add `blood-web` packages as Git dependencies at the pinned commit, for example:
+
+```sh
+blood pkg add github:anomalyco/blood-web@cbeb26ddccb50a23d7de113132fde259622b6a6a --path pkg/web
+```
+
+6. Get a counter button working in the browser, served by our own Blood server.
+7. Create `.claude/hooks/check.sh` and make it executable:
+
+```bash
+#!/bin/bash
+# Runs `blood check` after a .blood file is edited. Exit 2 sends errors to Claude.
+f=$(jq -r '.tool_input.file_path // ""')
+[[ "$f" == *.blood ]] || exit 0
+cd "$CLAUDE_PROJECT_DIR" && [[ -f workspace.blood ]] || exit 0
+out=$(blood check 2>&1) || { echo "$out" >&2; exit 2; }
+```
+
+8. Create `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/check.sh"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The hook needs `jq`, and `blood` must be on the PATH.
+
+### 1. Risk test
+
+Prove the risky parts with throwaway-quality code before building anything else. Everything must be Blood.
+
+**Expected to work, from reading the source:**
+
+- [ ] Hotkeys through `Subs.shortcut`, including held keys and keys pressed very quickly.
+- [ ] Drawing a box on an image with pointer events and pointer capture.
+- [ ] Seeking in a large video with the browser's own controls. `serve_file` in the `http` package supports byte ranges.
+- [ ] A label is appended to `labels.jsonl`, flushed to disk before the server confirms it, and still there after the server is killed and restarted.
+
+**Uncertain, because `blood-web` has no API for it:**
+
+- [ ] **Text spans.** It cannot read the browser's text selection. Render each word as its own element, and select words with the arrow keys or by dragging across them. Test with a 5,000-word document.
+- [ ] **Video time.** It cannot play, pause, seek or read the current time of a video. Try keeping the time in Blood and setting the video's address to `clip.mp4#t=12.5` to show that moment. Check how accurate and smooth it is.
+- [ ] **Audio time.** Try having the server send a short WAV slice from the chosen start, playing it through `AudioBuffer`, and working out the position from the clock.
+
+Then stop and report. If video or audio timing does not work:
+
+1. Whole-clip labels still work with the browser's own controls. Build those.
+2. Ask the user to choose: leave out time segments for now, or allow one small JavaScript file for media control. Do not add it without asking.
+
+### 2. Design
+
+Use `/design` for: classification, text spans, image regions, the audio/video timeline, and the hotkey overlay. Include loading, unsaved, error and finished states.
+
+Keep one layout for every task: item in the centre, labels with their keys in a fixed rail, progress at the top. Record the approved colours, type and spacing in `CLAUDE.md`.
+
+### 3. Classification
+
+Text and image items, single and multi-label. Includes preloading, background saves, undo, skip, flag, resume where you left off, and the hotkey overlay.
+
+**Done when:** 100 fixture items can be labelled without touching the mouse, and the speed target is met.
+
+### 4. Text spans
+
+Words are separate elements. Move the word cursor with the arrow keys, extend with `Shift`, then press a label key. Dragging across words also works. Allow overlapping spans, and delete or relabel by keyboard. Add a character mode for partial words and for languages without spaces.
+
+**Done when:** offsets round-trip correctly for emoji, accents and right-to-left text.
+
+### 5. Image regions
+
+Boxes first: draw, move, resize, nudge with arrow keys, zoom and pan. Then polygons and keypoints.
+
+**Done when:** coordinates stay correct at every zoom level.
+
+### 6. Audio and video segments
+
+Whole-clip labels and transcription first. Then, if the risk test passed: a waveform or timeline, marking start and end by keyboard, playback speed, and looping a segment.
+
+### 7. Export and model suggestions
+
+Export to JSONL, CSV and COCO (boxes, polygons and keypoints). Import model suggestions and accept them with `Enter`, keeping a record of what was suggested and what the human changed.
+
+### 8. Release
+
+One command, `zaplabel serve ./data`. GitHub Actions runs the tests and publishes macOS (Apple Silicon) and Linux binaries.
+
+## Not in v1
+
+Accounts, multiple annotators, agreement scores and cloud hosting. If a team needs it later, run it behind Caddy, which handles HTTPS and login.

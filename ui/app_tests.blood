@@ -1,0 +1,10 @@
+namespace zap.ui
+
+test "counter goes up and down" {
+    let s = init(Props { start: 3i64 })
+    let c = web.Cmds.new<Msg>()
+    on(mut s, .Inc, mut c)
+    on(mut s, .Inc, mut c)
+    on(mut s, .Dec, mut c)
+    assert s.count == 4i64
+}

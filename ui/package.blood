@@ -1,0 +1,10 @@
+/// Labelling screen. Runs on the server for SSR and in the browser as WebAssembly.
+Package {
+    name: "zap.ui"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "zap.core" }
+        Dep { name: "web", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "cbeb26ddccb50a23d7de113132fde259622b6a6a", path: "pkg/web" } }
+    ]
+}

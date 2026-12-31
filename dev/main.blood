@@ -1,0 +1,20 @@
+/// Dev server with hot reload. Needs `blood-dev.js` from the pinned blood-web commit in `target/js`.
+namespace zap.dev
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let config = web.dev.Config {
+            port: 8545u16,
+            wasm_entry: "zap.wasm.bw_call",
+            wasm_out: "target/app.wasm",
+            server_entry: "zap.server.main",
+            obj_cache: "", // the default is relative, which Blood 0.0.29 refuses
+            js_dir: "target/js",
+            // `web.dev` picks what to rebuild by looking for "/ui/" and "/server/" in the path, so the
+            // leading "./" matters. It knows nothing about core/: restart after editing that.
+            watch_dirs: ["./ui", "./server", "./public"],
+        }
+        let r: Option<()> = try { web.dev.run(config)? }
+        if r is .Some(_) { 0u8 } else { 1u8 }
+    }
+}

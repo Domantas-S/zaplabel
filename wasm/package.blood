@@ -1,0 +1,11 @@
+/// Browser entry point that exports `bw_call`.
+Package {
+    name: "zap.wasm"
+    src: "."
+    caps: []
+    ffi: Ffi { symbols: ["bw_call"] }
+    deps: [
+        Dep { name: "zap.ui" }
+        Dep { name: "web", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "cbeb26ddccb50a23d7de113132fde259622b6a6a", path: "pkg/web" } }
+    ]
+}

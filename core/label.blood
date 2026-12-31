@@ -1,0 +1,4 @@
+/// Label data types. Empty until step 1.
+namespace zap.core
+
+pub const VERSION: str = "0.0.1"

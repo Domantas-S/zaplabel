@@ -1,0 +1,7 @@
+/// Pure data types, label state and offsets. No UI and no I/O.
+Package {
+    name: "zap.core"
+    src: "."
+    caps: []
+    deps: []
+}

@@ -1,0 +1,15 @@
+/// Local server: pages, dataset files and `labels.jsonl`.
+Package {
+    name: "zap.server"
+    src: "."
+    entry: "zap.server.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "zap.core" }
+        Dep { name: "zap.ui" }
+        Dep { name: "web", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "cbeb26ddccb50a23d7de113132fde259622b6a6a", path: "pkg/web" } }
+        Dep { name: "web.runtime", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "cbeb26ddccb50a23d7de113132fde259622b6a6a", path: "pkg/web/runtime" } }
+        Dep { name: "web.http", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "cbeb26ddccb50a23d7de113132fde259622b6a6a", path: "pkg/web/http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}
