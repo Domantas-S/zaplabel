@@ -129,6 +129,13 @@ scripts/build.sh
 
 Zaplabel is written in Blood, including the browser UI, which compiles to WebAssembly. The one exception is `public/video.js`, a small file that plays, pauses and seeks.
 
+The online demo is a folder of plain files, made from `demo/`. To build and try it:
+
+```sh
+scripts/build.sh && scripts/demo.sh
+./target/zaplabel-demo serve    # http://127.0.0.1:8546
+```
+
 | Folder | Contents |
 |---|---|
 | `core/` | Items, labels, hotkeys, undo and `labels.jsonl` |
@@ -137,6 +144,7 @@ Zaplabel is written in Blood, including the browser UI, which compiles to WebAss
 | `server/` | Web server, datasets and saving |
 | `dev/` | Dev server with hot reload |
 | `e2e/` | Browser tests |
+| `demo/` | Examples for the online demo |
 | `scripts/` | Building and packing |
 
 Before committing, run:

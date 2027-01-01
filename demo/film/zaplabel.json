@@ -1,0 +1,15 @@
+{
+  "name": "Motorway",
+  "task": "segments",
+  "labels": [
+    {
+      "name": "Bus"
+    },
+    {
+      "name": "Lorry"
+    },
+    {
+      "name": "Motorcycle"
+    }
+  ]
+}

@@ -1,0 +1,135 @@
+/// The demo's start page. Plain HTML: it needs no app.
+namespace zap.server.demo
+
+pub struct Example {
+    pub folder: str
+    pub title: str
+    pub text: str
+    /// Keys to try first, with what they do.
+    pub keys: [(str, str); 3]
+}
+
+pub const EXAMPLES: [Example; 6] = [
+    Example { folder: "messages", title: "Sort customer messages", text: "Choose what each message is about. Flag the odd ones, or skip them and come back.", keys: [("1", "label"), ("Enter", "next"), ("F", "flag")] },
+    Example { folder: "suggestions", title: "Check a model's answers", text: "A model has labelled these already. Accept what it got right and correct the rest.", keys: [("Enter", "accept"), ("1", "correct"), ("Z", "undo")] },
+    Example { folder: "interviews", title: "Mark names in a text", text: "Mark people, places, groups and dates, in English, Arabic, Chinese and Japanese.", keys: [("→", "move"), ("Shift →", "select"), ("1", "label")] },
+    Example { folder: "street", title: "Draw boxes on photos", text: "Box the cars, bicycles, people and trams. Zoom in to place an edge to the pixel.", keys: [("N", "new box"), ("1", "label"), ("+", "zoom")] },
+    Example { folder: "recording", title: "Write down a recording", text: "Mark who speaks when in the radio call from Apollo 13, and type what they say.", keys: [("Space", "play"), ("1", "start, end"), ("T", "type")] },
+    Example { folder: "film", title: "Mark moments in a video", text: "Mark when something comes into view, while the video plays.", keys: [("Space", "play"), ("1", "start, end"), ("L", "loop")] },
+]
+
+priv const ABOUT: str = "Zaplabel is a fast, keyboard-driven tool for labelling text, images, sound and video."
+
+priv fn page(title: str, body: (mut web.View<()>) -> ()) -> Vec<u8> {
+    let head = web.Head {
+        title, description: ABOUT, color_scheme: "light dark", icon: "/assets/icon.svg",
+        styles: ["/assets/app.css", "/assets/start.css"],
+        preload_fonts: ["/assets/${zap.server.FONTS[i]}" for i in 0..3u64],
+    }
+    web.page_bytes(head) { v => v.main(class: "start") { v => body(mut v) } }
+}
+
+priv fn draw_caps(mut v: web.View<()>, keys: str) {
+    for k in keys.split(" ") { v.kbd { v => v.text(k) } }
+}
+
+priv fn draw_chip(mut v: web.View<()>, key: str, name: str, class: str) {
+    v.span(class: "chip") { v => v.class(class); v.kbd(class: "on") { v => v.text(key) }; v.text(name) }
+}
+
+/// Who speaks at `t`, from 0 to 1, in the preview of the Apollo 13 call: the spacecraft, Houston or nobody.
+priv fn speaker(t: f64) -> u64 {
+    if t < 0.12 || (t > 0.48 && t < 0.76) { 0u64 } else if (t > 0.18 && t < 0.39) || t > 0.86 { 1u64 } else { 2u64 }
+}
+
+/// A small picture of the task, drawn with the real data. Screen readers get the title and text instead.
+priv fn draw_preview(mut v: web.View<()>, folder: str, wave: [u64]) {
+    v.div(class: "preview") { v =>
+        v.attr("aria-hidden", "true")
+        match folder {
+            "messages" => { v.p { v => v.text("Order 63926 has been on its way since Tuesday. Is it lost?") }; draw_chip(mut v, "2", "Delivery", "") },
+            "suggestions" => { v.p { v => v.text("You charged me twice for the same order.") }; draw_chip(mut v, "1", "Billing", "guess") },
+            "interviews" => v.p { v =>
+                v.span(class: "band blue blue-0") { v => v.text("Ines Moreau") }
+                v.text(" moved from ")
+                v.span(class: "band orange orange-0") { v => v.text("Lisbon") }
+                v.text(" to ")
+                v.span(class: "band orange orange-0") { v => v.text("Skarnes") }
+                v.text(" in ")
+                v.span(class: "band plum plum-0") { v => v.text("2021") }
+            },
+            "street" => {
+                v.el("img") { v => v.attr("src", "/street/1-tram-kassel.jpg"); v.attr("alt", "") }
+                v.span(class: "frame") { v => v.span { v => v.text("Bus or tram") } }
+            },
+            "film" => {
+                v.el("img") { v => v.attr("src", "/street/2-motorway.jpg"); v.attr("alt", "") }
+                v.span(class: "moment") { v => v.text("Bus") }
+                v.span(class: "line") { _v => }
+            },
+            _ => v.el("svg") { v =>
+                let paths: Vec<str> = ["", "", ""]
+                for i in 0..wave.len() {
+                    let k = speaker(i.to_f64() / wave.len().to_f64())
+                    let h = std.num.max(std.f64.sqrt(wave[i].to_f64() / 1000.0) * 56.0, 1.0)
+                    paths[k].push("M${i} ${std.text.fmt_f64_fixed(60.0 - h, 1u64)}v${std.text.fmt_f64_fixed(h * 2.0, 1u64)}h.65v-${std.text.fmt_f64_fixed(h * 2.0, 1u64)}z")
+                }
+                v.attr("viewBox", "0 0 ${wave.len()} 120")
+                v.attr("preserveAspectRatio", "none")
+                for k in 0..3u64 { v.el("path") { v => v.attr("d", paths[k]); v.class(["blue", "orange", "plain"][k]) } }
+            },
+        }
+    }
+}
+
+/// `wave` is the loudness of the first recording, for its preview.
+pub fn start_page(wave: [u64]) -> Vec<u8> {
+    page("Zaplabel demo") { v =>
+        v.h1 { v => v.text("Label data without touching the mouse") }
+        v.p(class: "lead") { v => v.text("${ABOUT} Pick an example and try it. Your labels stay in your browser, and reloading the page starts over.") }
+        v.p(class: "small-screen") { v => v.text("Zaplabel is made for a keyboard. On a phone you can look around, but it works best on a computer.") }
+        v.ul(class: "examples") { v =>
+            for x in EXAMPLES {
+                v.li { v =>
+                    v.link("/${x.folder}/", class: "example") { v =>
+                        draw_preview(mut v, x.folder, wave)
+                        v.h2 { v => v.text(x.title) }
+                        v.p { v => v.text(x.text) }
+                        v.div(class: "try") { v =>
+                            for k in x.keys {
+                                v.span { v =>
+                                    draw_caps(mut v, k.0)
+                                    v.text(k.1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        v.p(class: "hint") { v => v.text("In every example, "); v.kbd { v => v.text("?") }; v.text(" shows all keys and "); v.kbd { v => v.text("E") }; v.text(" brings you back here.") }
+        v.footer { v =>
+            v.h2 { v => v.text("Where the photos, sounds and video come from") }
+            v.ul { v =>
+                for c in CREDITS { v.li { v => v.link(c.1) { v => v.text(c.0) }; v.text(", ${c.2}") } }
+            }
+        }
+    }
+}
+
+pub fn missing_page() -> Vec<u8> {
+    page("Page not found - Zaplabel demo") { v =>
+        v.h1 { v => v.text("This page does not exist") }
+        v.p(class: "lead") { v => v.link("/") { v => v.text("Go to the examples") } }
+    }
+}
+
+/// What it is, where it came from, and under which terms. `demo/SOURCES.md` says more.
+priv const CREDITS: [(str, str, str); 6] = [
+    ("Tram in Kassel", "https://commons.wikimedia.org/wiki/File:Tram_Kassel_460A.jpg", "AlfvanBeem, CC0"),
+    ("Cyclists in Gellik", "https://commons.wikimedia.org/wiki/File:Cyclists_on_Wijerdijk,_Gellik,_Lanaken,_2025.jpg", "DimiTalen, CC0"),
+    ("Tram in Sapporo", "https://commons.wikimedia.org/wiki/File:Sapooro_Tram_A1200_Tankukoji_2017-07-09.jpg", "AndyLeungHK, CC0"),
+    ("Motorway at Lysaker, photo and video", "https://commons.wikimedia.org/wiki/File:E18-Lysaker_(02).ogv", "Kjetil_r, public domain"),
+    ("Apollo 13 radio call", "https://commons.wikimedia.org/wiki/File:Apollo13-wehaveaproblem_edit_1.ogg", "NASA, public domain"),
+    ("First step on the Moon", "https://commons.wikimedia.org/wiki/File:Neil_Armstrong_small_step.wav", "NASA, public domain"),
+]

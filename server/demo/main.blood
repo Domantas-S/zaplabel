@@ -1,0 +1,134 @@
+/// Makes the public demo: a folder of plain files that any web host can serve. Each example is the normal
+/// labelling page with `demo` set, so labels stay in the visitor's tab.
+namespace zap.server.demo
+
+@derive(cli.Command)
+@cli.Command(name: "zaplabel-demo")
+pub enum Command {
+    @cli.Command(help: "Write the site")
+    Build {
+        @cli.Command(positional: true, help: "Folder with the examples", default: "demo")
+        from: str
+        @cli.Command(positional: true, help: "New folder for the site", default: "target/demo")
+        to: str
+    }
+    @cli.Command(help: "Show a finished site on 127.0.0.1, the way a web host would")
+    Serve {
+        @cli.Command(positional: true, help: "The site", default: "target/demo")
+        folder: str
+        @cli.Command(long: "port", help: "Port on 127.0.0.1 (0 picks a free one)", default: "8546")
+        port: u16
+        @cli.Command(long: "port-file", help: "Write the port to this file", default: "", hidden: true)
+        port_file: str
+        @cli.Command(long: "dev", help: "Ignored; the browser tests pass it", hidden: true)
+        dev: bool
+    }
+}
+
+/// Names that go into addresses as they are.
+priv fn is_plain(path: str) -> bool {
+    for b in std.bytes.of_str(path) {
+        if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '.' || b == '/') { return false }
+    }
+    true
+}
+
+priv fn put(path: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+    std.sys.Fs.write(path, bytes)?
+}
+
+priv fn copy(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } { put(to, std.sys.Fs.read(from)?)? }
+
+/// Writes one example: its page, and the files its items use.
+priv fn write_example(x: Example, from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError, zap.core.Problem } {
+    let data = zap.server.load_dataset("${from}/${x.folder}")?
+    if data.items.len() > zap.core.PAGE { fail zap.core.Problem { text: "${x.folder}: a demo cannot load more than ${zap.core.PAGE} items" } }
+    for i in data.items {
+        let file = if i.image.is_empty() { i.clip.clone() } else { i.image.clone() }
+        if file.is_empty() { continue }
+        if !is_plain(file) { fail zap.core.Problem { text: "${x.folder}/${file}: use only a-z, 0-9, - and . in file names" } }
+        let (source, target) = (std.path.join(data.dir, file), "${to}/${x.folder}/${file}")
+        copy(source, target)?
+        if file.ends_with(".wav") { put("${target}.json", std.bytes.of_str(std.json.encode(zap.server.fine_peaks(source)?)))? }
+    }
+    let start = zap.server.first_page(zap.server.Stored { data: move data, log: zap.core.Log {}, path: "" })
+    put("${to}/${x.folder}/index.html", zap.server.document(start, false, "/${x.folder}"))?
+}
+
+/// Security and caching, in the format of Netlify and Cloudflare Pages.
+priv fn headers() -> str {
+    let out = "/*\n  Content-Security-Policy: ${zap.server.CSP}\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n"
+    // Only these names change with their contents.
+    for a in web.runtime.all() { out.push("/assets/${a.hashed_name}\n  Cache-Control: public, max-age=31536000, immutable\n") }
+    out
+}
+
+priv fn build(from: str, to: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, zap.core.Problem } {
+    // Never mixes with an older site, and never deletes a folder that may hold something else.
+    if std.sys.Fs.exists(to)? { fail zap.core.Problem { text: "${to} already exists" } }
+    let files = zap.server.find_files(false)?
+    for x in EXAMPLES { write_example(x, from, to)? }
+    for a in web.runtime.all() {
+        // Not `a.body`, which loads the other files by names without a hash.
+        let .Some(file) = web.runtime.lookup(a.hashed_name) else { continue }
+        put("${to}/assets/${a.hashed_name}", std.bytes.of_str(file.body))?
+    }
+    copy(files.wasm, "${to}/assets/app.wasm")?
+    for f in ["app.css", "video.js"] { copy("${files.public_dir}/${f}", "${to}/assets/${f}")? }
+    for f in zap.server.FONTS { copy("${files.public_dir}/fonts/${f}", "${to}/assets/${f}")? }
+    copy("${files.public_dir}/fonts/LICENSE.txt", "${to}/assets/fonts-license.txt")?
+    for f in ["start.css", "icon.svg"] { copy("${from}/${f}", "${to}/assets/${f}")? }
+    // Fewer, wider bars than on the timeline, because the card is small.
+    let fine = zap.server.fine_peaks("${from}/recording/1-apollo-13.wav")?
+    let wave: Vec<u64> = []
+    for i in 0..fine.len() {
+        if i % 24u64 == 0u64 { wave.push(0u64) }
+        let last = wave.len() - 1u64
+        wave[last] = std.num.max(wave[last], fine[i])
+    }
+    put("${to}/index.html", start_page(wave))?
+    put("${to}/404.html", missing_page())?
+    put("${to}/_headers", std.bytes.of_str(headers()))?
+}
+
+pub service Folder { fn path() -> str }
+pub layer Folder.At(folder: str): Folder { fn path() -> str { folder.clone() } }
+
+/// Serves the folder. Like a web host, it knows nothing about Zaplabel and accepts no labels.
+pub layer Files: http.App needs { Folder, std.sys.Fs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 1u32)?
+        b.add(.Get, "/*path", 2u32)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(r) { return move r }
+        let path = req.param(0u64) ?? ""
+        if path.is_empty() || path.ends_with("/") { path.push("index.html") }
+        http.StaticReply.into_response(http.open_static_file(std.path.OsPath.from_str(Folder.path()), path, req), 268_435_456u64)
+            .with_header("Content-Security-Policy", zap.server.CSP)
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host } {
+        std.sys.Process.ignore_sigpipe()
+        let command = cli.parse_self<Command>() catch { u => return cli.report(move u) }
+        try {
+            match command {
+                .Build { from, to } => { build(from, to)?; std.sys.Stdio.eprintln("zaplabel-demo: wrote ${to}") },
+                .Serve { folder, port, port_file, .. } => {
+                    provide {
+                        Folder.At(std.sys.Fs.resolve(folder)?), Files, http.Exchange.FromApp,
+                        http.SseHub.Memory(.{}), http.Ticker.None, http.WorkerLane.None, http.PipeLane.None,
+                    } { zap.server.listen(port, port_file)? }
+                },
+            }
+            0u8
+        } catch {
+            zap.core.Problem { text } => { std.sys.Stdio.eprintln("zaplabel-demo: ${text}"); 1u8 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("zaplabel-demo: cannot read or write ${path}"); 1u8 },
+            _ => ?,
+        }
+    }
+}

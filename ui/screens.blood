@@ -79,6 +79,8 @@ priv fn draw_status(s: State, mut v: web.View<Msg>) {
             v.text("Going through ${what} items. ")
             cap(mut v, s.session.project.keys.close)
             v.text(" stops")
+        } else if !s.demo.is_empty() {
+            v.text("Demo: your labels stay in this tab")
         } else {
             v.text(if s.waiting { "Saving ${s.queue.len()}" } else { "All saved" })
         }
@@ -93,6 +95,12 @@ priv fn draw_header(s: State, mut v: web.View<Msg>) {
             let n = s.session.len()
             v.span(class: "count") { v => v.text("${std.num.min(s.session.at + 1u64, n)} / ${n}") }
             draw_status(s, mut v)
+            if !s.demo.is_empty() {
+                plain_button(mut v, "leave", "action", .Leave, false) { v =>
+                    cap(mut v, LEAVE_KEY)
+                    v.text("Examples")
+                }
+            }
             plain_button(mut v, "help", "action", .Do(.Help), false) { v =>
                 cap(mut v, s.session.project.keys.help)
                 v.text("Keys")
@@ -211,7 +219,8 @@ priv fn draw_canvas(s: State, mut v: web.View<Msg>) {
         let id = "picture-${p.at}-${p.tries}"
         v.el("img", key: id, id: id) { v =>
             if p.at == s.session.at && !p.failed { v.class("now") } else if drawn_ahead(s, p) { v.class("soon") }
-            v.attr("src", if p.tries == 0u64 { "/image/${p.at}" } else { "/image/${p.at}?try=${p.tries}" })
+            let src = file_url(s, "image", p.at)
+            v.attr("src", if p.tries == 0u64 { src } else { "${src}?try=${p.tries}" })
             v.attr("alt", "")
             // The current picture appears together with its labels. The others must not hold up a frame.
             v.attr("decoding", if p.at == s.session.at { "sync" } else { "async" })
@@ -353,6 +362,16 @@ priv fn draw_marks(s: State, mut v: web.View<Msg>) {
     }
 }
 
+/// The demo saves nothing, so it shows what Zaplabel would have written.
+priv fn draw_demo_end(s: State, done: u64, mut v: web.View<Msg>) {
+    v.p { v => v.text("This is a demo, so nothing was saved. Reload the page to start over.") }
+    if done == 0u64 { return }
+    let all: Vec<zap.core.Loaded> = []
+    for i in s.session.items { if i is .Some(l) { all.push(l.clone()) } }
+    v.h3 { v => v.text("Your labels, as Zaplabel exports them") }
+    v.el("pre") { v => v.attr("tabindex", "0"); v.text(zap.core.to_jsonl(all)) }
+}
+
 priv fn draw_end(s: State, mut v: web.View<Msg>) {
     let t = s.session.totals()
     v.div(class: "end") { v =>
@@ -364,6 +383,7 @@ priv fn draw_end(s: State, mut v: web.View<Msg>) {
             v.div { v => v.dt { v => v.text("skipped") }; v.dd { v => v.text("${t.skipped}") } }
             v.div { v => v.dt { v => v.text("flagged for review") }; v.dd { v => v.text("${t.flagged}") } }
         }
+        if !s.demo.is_empty() { draw_demo_end(s, t.done, mut v); return }
         v.p { v =>
             if s.queue.is_empty() {
                 v.text("Every label is saved in ")
@@ -518,6 +538,7 @@ priv fn draw_help(s: State, mut v: web.View<Msg>) {
                         for h in s.session.project.keys.table(s.session.project) {
                             if !is_for_task(h.action) { draw_help_row(mut v, [h.key.clone()], h.what) }
                         }
+                        if !s.demo.is_empty() { draw_help_row(mut v, [LEAVE_KEY], "Back to the examples") }
                     }
                     v.h3 { v => v.text("At the end") }
                     v.dl { v =>

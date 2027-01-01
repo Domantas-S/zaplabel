@@ -1,0 +1,8 @@
+{"item_id": "q-1", "model": "topic-model-2", "annotations": [{"kind": "choice", "label": "Billing"}]}
+{"item_id": "q-2", "model": "topic-model-2", "annotations": [{"kind": "choice", "label": "Delivery"}]}
+{"item_id": "q-3", "model": "topic-model-2", "annotations": [{"kind": "choice", "label": "Delivery"}]}
+{"item_id": "q-4", "model": "topic-model-2", "annotations": [{"kind": "choice", "label": "Account"}]}
+{"item_id": "q-5", "model": "topic-model-2", "annotations": []}
+{"item_id": "q-6", "model": "topic-model-2", "annotations": [{"kind": "choice", "label": "Billing"}]}
+{"item_id": "q-7", "model": "topic-model-2", "annotations": [{"kind": "choice", "label": "Returns"}]}
+{"item_id": "q-8", "model": "topic-model-2", "annotations": [{"kind": "choice", "label": "Account"}]}

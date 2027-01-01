@@ -15,6 +15,7 @@ Update this file whenever a decision changes, so new sessions start with the rig
 - [x] 6. Audio and video segments (without playback speed)
 - [x] 7. Export and model suggestions
 - [ ] 8. Release
+- [ ] 9. Online demo (built, not deployed)
 
 Pinned versions: Blood `0.0.29`, `blood-web` commit `cbeb26ddccb50a23d7de113132fde259622b6a6a`. Move both together, because each `blood-web` commit is tied to one Blood version.
 
@@ -48,6 +49,7 @@ e2e/                   browser tests, driving Chromium from Blood
 public/                CSS, fonts, and the one JavaScript file, for video control
 scripts/               building and packing, also used by GitHub Actions
 .github/workflows/     tests on every push; downloads
+demo/                  examples for the online demo, and where they came from
 fixtures/              sample datasets, and scripts that make pictures and clips
 CLAUDE.md
 PLAN.md
@@ -77,7 +79,7 @@ scripts/build.sh e2e
 target/zaplabel-e2e --test keys --chrome PATH_TO_CHROMIUM
 ```
 
-Tests: `keys`, `offline`, `closed`, `missing`, `spans`, `boxes`, `whole`, `suggest`, `suggest-boxes`, `clips`, `text`, `pictures`, `photos`. The last four measure time, so run them one at a time with nothing else running. Build the app first. Screenshots go to `target/e2e/`.
+Tests: `keys`, `offline`, `closed`, `missing`, `spans`, `boxes`, `whole`, `suggest`, `suggest-boxes`, `demo`, `clips`, `text`, `pictures`, `photos`. `demo` needs `scripts/demo.sh` first. The last four measure time, so run them one at a time with nothing else running. Build the app first. Screenshots go to `target/e2e/`.
 
 Needs `wasm-ld` on the PATH (Ubuntu: `lld-18`, linked as `wasm-ld`). In a Codespace, Blood may refuse `/tmp/blood-locks-<uid>` because of an inherited ACL. Fix: `sudo apt-get install acl && setfacl -b -k /tmp/blood-locks-$(id -u)`.
 
@@ -405,6 +407,22 @@ One command, `zaplabel serve ./data`. GitHub Actions runs the tests and publishe
 - The macOS program is not signed, so macOS blocks it until the user allows it.
 
 **To publish:** set `version` in `server/main.blood`, merge, then push a tag such as `v0.1.0`. This makes a draft release. Look at it on GitHub, then publish it there.
+
+### 9. Online demo
+
+A demo that anyone can try, on Netlify, made of plain files. It is in this repository because it is the normal app with one setting changed.
+
+**Result:** built and tested locally, not deployed.
+
+- `scripts/demo.sh` writes the site to `target/demo`. `zaplabel-demo serve` shows it the way a web host would.
+- `Props.demo` holds the example's folder. With it set, events are not sent, files are asked for by name, and the page shows `E` to go back to the examples. Nothing is kept: a reload starts over.
+- The end screen shows the visitor's own labels in the export format.
+- A plain file cannot work out a waveform for the part on screen. Each WAV has a `.wav.json` with 200 bars per second, and the app picks from those.
+- File names in `demo/` may only use a-z, 0-9, `-` and `.`. An example can have at most 50 items.
+- `demo/SOURCES.md` lists where the photos, sounds and video come from. All are CC0 or public domain.
+- `_headers` carries the content security policy, in the format Netlify reads.
+
+**Still to check on the host:** jumping to a place in the video (needs range requests), and whether `app.wasm` is sent compressed.
 
 ## Not in v1
 

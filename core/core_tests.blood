@@ -738,3 +738,17 @@ test "export formats go by the file name" {
     assert format_of("a/b.JSONL") == .Some(.Jsonl) && format_of("b.csv") == .Some(.Csv) && format_of("b.json") == .Some(.Coco)
     assert format_of("b.txt") is .None
 }
+
+test "bars for a part of a recording come out of the fine ones" {
+    // Ten seconds, silent but for one loud bar at 5 s.
+    let fine = Vec.filled<u64>(2000u64, 1u64)
+    fine[1000u64] = 900u64
+    let all = peaks_between(fine, 0.0, 10.0)
+    assert all.len() == BARS && all[240u64] == 900u64 && all[239u64] == 1u64 && all[241u64] == 1u64
+    // Closer than the fine bars, where each one is drawn more than once.
+    let near = peaks_between(fine, 5.0, 6.0)
+    assert near[0u64] == 900u64 && near[2u64] == 900u64 && near[3u64] == 1u64
+    // Past the end there is nothing.
+    let past = peaks_between(fine, 9.0, 11.0)
+    assert past[200u64] == 1u64 && past[300u64] == 0u64
+}

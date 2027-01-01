@@ -63,7 +63,8 @@ fn heard(mut s: State, text: str, mut c: web.Cmds<Msg>) {
 /// The waveform that belongs on screen now, as an address. Only WAV files have one.
 fn wave_wanted(s: State) -> str {
     if !s.clip.ready() || !std.text.ascii_lower_str(clip_path(s)).ends_with(".wav") { return "" }
-    "/api/peaks/${s.clip.at}?from=${s.clip.from}&to=${s.clip.from + s.clip.shown()}"
+    let part = "from=${s.clip.from}&to=${s.clip.from + s.clip.shown()}"
+    if s.demo.is_empty() { "/api/peaks/${s.clip.at}?${part}" } else { "${file_url(s, "clip", s.clip.at)}.json?${part}" }
 }
 
 fn ask_wave(mut s: State, mut c: web.Cmds<Msg>) {
@@ -81,6 +82,8 @@ fn got_wave(mut s: State, move r: Result<web.Response, web.NetError>) {
         .Err(_) => .None,
     }
     s.wave = move peaks ?? []
+    // A plain file holds the whole recording, whatever part was asked for.
+    if !s.demo.is_empty() { s.wave = zap.core.peaks_between(s.wave, s.clip.from, s.clip.from + s.clip.shown()) }
 }
 
 /// Heights of the parts of the timeline, in pixels. The app needs them to know which row was clicked.
@@ -134,7 +137,8 @@ priv fn draw_players(s: State, mut v: web.View<Msg>) {
         let key = "clip-${i}-${tries}"
         v.el("video", key: key) { v =>
             v.class(if now { "now" } else { "soon" })
-            v.attr("src", if tries == 0u64 { "/clip/${i}" } else { "/clip/${i}?try=${tries}" })
+            let src = file_url(s, "clip", i)
+            v.attr("src", if tries == 0u64 { src } else { "${src}?try=${tries}" })
             v.attr("preload", "auto")
             v.attr("playsinline", "")
             v.attr("tabindex", "-1")

@@ -1,0 +1,13 @@
+{
+  "name": "Radio calls",
+  "task": "segments",
+  "transcribe": true,
+  "labels": [
+    {
+      "name": "Spacecraft"
+    },
+    {
+      "name": "Houston"
+    }
+  ]
+}

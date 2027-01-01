@@ -1,0 +1,20 @@
+{
+  "name": "Checking a model",
+  "items": "items.jsonl",
+  "suggestions": "suggestions.jsonl",
+  "question": "What is it about?",
+  "labels": [
+    {
+      "name": "Billing"
+    },
+    {
+      "name": "Delivery"
+    },
+    {
+      "name": "Returns"
+    },
+    {
+      "name": "Account"
+    }
+  ]
+}

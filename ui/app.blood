@@ -8,6 +8,9 @@ pub struct Props {
     pub start: str = "{\"project\":{\"name\":\"\",\"labels\":[]}}"
     /// Shows how long a key press takes to reach the screen.
     pub dev: bool = false
+    /// For the public demo, which is only files: the folder of this example, such as `/messages`. Empty
+    /// everywhere else.
+    pub demo: str = ""
 }
 
 /// An event the server has not confirmed yet, and the item it belongs to.
@@ -34,6 +37,7 @@ pub struct Picture {
 pub struct State {
     pub session: zap.core.Session
     pub dataset: str = ""
+    pub demo: str = ""
     /// The app is running in the browser. Until then, the page is only the server's HTML.
     pub ready: bool = false
     pub queue: Vec<Unsent> = []
@@ -134,6 +138,8 @@ pub enum Msg {
     Warm(u64)
     Recover(Option<str>)
     TryAgain
+    /// Back to the demo's list of examples.
+    Leave
     StillWaiting
     Frame(web.FrameEvent)
     Painted(web.FrameEvent)
@@ -150,7 +156,7 @@ pub fn init(move p: Props) -> State {
         std.json.Bad { .. } => zap.core.Start { project: zap.core.Project { name: "", labels: [] } },
     }
     let dataset = start.dataset.clone()
-    let s = State { session: zap.core.Session.new(move start), dataset, dev: p.dev }
+    let s = State { session: zap.core.Session.new(move start), dataset, dev: p.dev, demo: p.demo.clone() }
     new_picker(mut s)
     new_clip(mut s)
     s
@@ -213,7 +219,7 @@ pub fn marks(s: State) -> Vec<zap.core.Annotation> {
 pub fn on_mount(mut s: State, env: web.Env, mut c: web.Cmds<Msg>) {
     s.ready = true
     s.seed = env.seed.0
-    c.storage_get(storage_key(s))
+    if s.demo.is_empty() { c.storage_get(storage_key(s)) }
     settle(mut s, mut c)
 }
 
@@ -231,14 +237,24 @@ priv fn settle(mut s: State, mut c: web.Cmds<Msg>) {
     for i in from..to {
         let .Some(l) = s.session.items[i] else { continue }
         if l.item.image.is_empty() || find_picture(s, i) is .Some(_) { continue }
-        s.pictures.push(Picture { at: i, check: check_picture(i, mut c) })
+        s.pictures.push(Picture { at: i, check: check_picture(s, i, mut c) })
     }
 }
 
+/// Only in the demo, so it is not in the table of hotkeys that a project can change.
+const LEAVE_KEY: str = "e"
+
 const TIMEOUT: std.time.Duration = std.time.seconds(5)
 
-priv fn check_picture(at: u64, mut c: web.Cmds<Msg>) -> u64 {
-    let req = web.Request { method: .Head, url: "/image/${at}" }
+/// The server finds an item's file by its number. The demo has only the files themselves.
+fn file_url(s: State, kind: str, at: u64) -> str {
+    if s.demo.is_empty() { return "/${kind}/${at}" }
+    let .Some(l) = s.session.items[at] else { return "" }
+    "${s.demo}/${if l.item.image.is_empty() { l.item.clip } else { l.item.image }}"
+}
+
+priv fn check_picture(s: State, at: u64, mut c: web.Cmds<Msg>) -> u64 {
+    let req = web.Request { method: .Head, url: file_url(s, "image", at) }
     c.fetch(move req).raw()
 }
 
@@ -274,6 +290,8 @@ fn save(mut s: State, move e: Option<zap.core.Event>, at: u64, mut c: web.Cmds<M
 
 priv fn send_next(mut s: State, mut c: web.Cmds<Msg>) {
     if s.sending is .Some(_) || s.queue.is_empty() || s.queue[0].event.time.is_empty() { return }
+    // The demo has no server. What the user did stays in this tab, and a reload starts over.
+    if !s.demo.is_empty() { saved(mut s, true, mut c); return }
     let req = web.Request.post("/api/events", .Json(std.json.encode(s.queue[0].event))).with_timeout(TIMEOUT)
     s.sending = .Some(c.fetch(move req).raw())
 }
@@ -426,7 +444,7 @@ priv fn retry_picture(mut s: State, mut c: web.Cmds<Msg>) {
     let .Some(i) = find_picture(s, s.session.at) else { return }
     if !s.pictures[i].failed { return }
     let tries = s.pictures[i].tries + 1u64
-    s.pictures[i] = Picture { at: s.session.at, check: check_picture(s.session.at, mut c), tries }
+    s.pictures[i] = Picture { at: s.session.at, check: check_picture(s, s.session.at, mut c), tries }
 }
 
 pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
@@ -546,6 +564,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             c.clock("stamp")
         },
         .TryAgain => try_again(mut s, mut c),
+        .Leave => c.load("/"),
         .StillWaiting => s.waiting = true,
         .Frame(f) => { s.waited_ms = f.dt_ms; c.request_frame("painted"); c.skip_draw() },
         .Painted(f) => {
@@ -603,6 +622,7 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
             sub.shortcut(s.session.project.keys.next_mark, .PreviousMark, web.ShortcutOptions { shift: true })
         }
     }
+    if !s.demo.is_empty() { sub.shortcut(LEAVE_KEY, .Leave) }
     listen_clip(s, mut sub)
     if !s.pictures.is_empty() && visible(s) && s.warm != .Some(s.session.at) {
         sub.after("warm-${s.session.at}", std.time.millis(30), .Warm(s.session.at))

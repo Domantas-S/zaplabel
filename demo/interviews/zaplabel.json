@@ -1,0 +1,19 @@
+{
+  "name": "Interviews",
+  "task": "spans",
+  "items": "items.jsonl",
+  "labels": [
+    {
+      "name": "Person"
+    },
+    {
+      "name": "Place"
+    },
+    {
+      "name": "Group"
+    },
+    {
+      "name": "Date"
+    }
+  ]
+}

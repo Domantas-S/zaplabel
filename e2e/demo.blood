@@ -1,0 +1,91 @@
+/// The public demo, served as plain files. Every example must work without the Zaplabel server.
+namespace zap.e2e
+
+priv fn open_example(mut t: Tab, s: Server, name: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    t.go("http://127.0.0.1:${s.port}/${name}/")?
+    t.wait("your labels stay in this tab")?
+}
+
+fn test_demo(mut t: Tab, s: Server, shots: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, tls.Tls } fails { Failed }
+{
+    t.wait("Label data without touching the mouse")?
+    t.shot("${shots}/demo.png")?
+    t.shot("${shots}/demo-dark.png", "dark")?
+
+    open_example(mut t, s, "messages")?
+    t.key("1")?
+    t.key("Enter")?
+    t.wait("2 / 12")?
+    t.key("z")?
+    t.wait("1 / 12")?
+    t.key("Enter")?
+    t.wait("2 / 12")?
+    t.key("?")?
+    t.wait("Back to the examples")?
+    t.key("Escape")?
+    keys(mut t, "x", 11u64)?
+    // What the visitor did, in the format of an export.
+    t.wait("Your labels, as Zaplabel exports them")?
+    t.wait("msg-01")?
+    t.wait("Billing")?
+    t.shot("${shots}/demo-end.png")?
+    t.key("e")?
+    t.wait("Label data without touching the mouse")?
+    // Nothing is kept.
+    open_example(mut t, s, "messages")?
+    t.wait("1 / 12")?
+
+    open_example(mut t, s, "suggestions")?
+    t.wait("Suggested by topic-model-2")?
+    t.key("Enter")?
+    t.wait("2 / 8")?
+
+    open_example(mut t, s, "interviews")?
+    t.key("ArrowRight", true)?
+    t.key("1")?
+    t.wait("1 on this item")?
+    t.shot("${shots}/demo-interviews.png")?
+
+    open_example(mut t, s, "street")?
+    t.wait("Drag to draw a box")?
+    t.wait_gone("Loading the picture")?
+    t.key("n")?
+    t.key("4")?
+    t.wait("1 on this item")?
+    t.shot("${shots}/demo-street.png")?
+    t.key("Enter")?
+    t.wait("2 / 4")?
+    t.wait_gone("Loading the picture")?
+    t.shot("${shots}/demo-street-2.png")?
+
+    open_example(mut t, s, "recording")?
+    t.wait("0:00.00 / 0:16.5")?
+    // The waveform, which has no server to work it out, for the whole recording and for a part.
+    t.wait("viewBox=\"0 0 480 120\"")?
+    t.key("2")?
+    t.key("ArrowRight")?
+    t.key("ArrowRight")?
+    t.key("2")?
+    t.wait("1 on this item")?
+    t.key("+")?
+    t.wait("viewBox=\"0 0 480 120\"")?
+    t.shot("${shots}/demo-recording.png")?
+
+    open_example(mut t, s, "film")?
+    t.wait("/ 0:24.0")?
+    t.key("ArrowUp")?
+    t.wait("0:10.00 / 0:24.0")?
+    t.key("1")?
+    t.key(" ")?
+    t.wait_gone("0:10.00 / 0:24.0")?
+    t.key(" ")?
+    t.key("1")?
+    t.wait("1 on this item")?
+    t.shot("${shots}/demo-film.png")?
+
+    t.go("http://127.0.0.1:${s.port}/")?
+    t.wait("Label data without touching the mouse")?
+}

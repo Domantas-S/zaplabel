@@ -1,0 +1,22 @@
+{
+  "name": "Customer messages",
+  "items": "items.jsonl",
+  "question": "What is it about?",
+  "labels": [
+    {
+      "name": "Billing"
+    },
+    {
+      "name": "Delivery"
+    },
+    {
+      "name": "Returns"
+    },
+    {
+      "name": "Account"
+    },
+    {
+      "name": "Something else"
+    }
+  ]
+}

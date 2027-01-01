@@ -269,3 +269,22 @@ pub fn Session.write(mut s: Session, i: Option<u64>, words: str) -> Option<Event
     }
     s.put_marks(move marks)
 }
+
+/// Bars across the timeline.
+pub const BARS: u64 = 480u64
+/// Bars per second in the demo, whose server cannot work them out for the part on screen.
+pub const FINE: f64 = 200.0
+
+/// The bars for `from` to `to`, out of `fine` ones that start at 0. Keeps the loudest of each group.
+pub fn peaks_between(fine: [u64], from: f64, to: f64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let step = (to - from) / BARS.to_f64() * FINE
+    for i in 0..BARS {
+        let a = (from * FINE + step * i.to_f64()).to_u64()
+        let b = std.num.max((from * FINE + step * (i + 1u64).to_f64()).to_u64(), a + 1u64)
+        let top: u64 = 0u64
+        for k in a..std.num.min(b, fine.len()) { top = std.num.max(top, fine[k]) }
+        out.push(top)
+    }
+    out
+}

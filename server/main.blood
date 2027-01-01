@@ -53,9 +53,9 @@ priv const R_CLIP: u32 = 7u32
 priv const R_PEAKS: u32 = 8u32
 
 /// The framework's policy has no `media-src`, so it blocks audio and video.
-priv const CSP: str = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+pub const CSP: str = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
-priv const FONTS: [str; 7] = [
+pub const FONTS: [str; 7] = [
     "IBMPlexSans-Regular.woff2", "IBMPlexSans-Medium.woff2", "IBMPlexSans-SemiBold.woff2",
     "IBMPlexMono-Medium.woff2", "IBMPlexMono-SemiBold.woff2",
     "IBMPlexSansArabic-Regular.woff2", "IBMPlexSansArabic-Medium.woff2",
@@ -66,11 +66,10 @@ priv fn is_font(name: str) -> bool {
     false
 }
 
-priv fn page(req: http.Request) -> http.Response needs { AppConfig, Labels } {
-    let dev = AppConfig.dev()
+/// The labelling page. `demo` is the folder of an example in the public demo, and empty otherwise.
+pub fn document(start: zap.core.Start, dev: bool, demo: str) -> Vec<u8> {
     let more: Vec<web.Head.Tag> = [web.Head.Tag.script(web.runtime.boot_url("/assets", !dev), true)]
     if dev { more.push(web.Head.Tag.script("/__bw_dev/blood-dev.js", true)) }
-    let start = Labels.start()
     if start.project.clips { more.push(web.Head.Tag.script("/assets/video.js", true)) }
     let title = "${start.project.name} - Zaplabel"
     let head = web.Head {
@@ -81,11 +80,13 @@ priv fn page(req: http.Request) -> http.Response needs { AppConfig, Labels } {
         preload_fonts: ["/assets/${FONTS[i]}" for i in 0..5u64],
         more: move more,
     }
-    let props = zap.ui.Props { start: std.json.encode(start), dev }
-    let resp = web.http.page(head, .Island, web.http.accepts_gzip(req)) { v =>
-        v.mount(zap.ui.app().with(props.clone()), src: "/assets/app.wasm")
-    }
-    resp.with_header("Content-Security-Policy", CSP)
+    let props = zap.ui.Props { start: std.json.encode(start), dev, demo: demo.clone() }
+    web.page_bytes(head) { v => v.mount(zap.ui.app().with(props.clone()), src: "/assets/app.wasm") }
+}
+
+priv fn page(req: http.Request) -> http.Response needs { AppConfig, Labels } {
+    let html = document(Labels.start(), AppConfig.dev(), "")
+    web.http.html_bytes_response(200u16, move html, .Island, web.http.accepts_gzip(req)).with_header("Content-Security-Policy", CSP)
 }
 
 priv fn asset(req: http.Request, name: str) -> http.Response needs { std.sys.Fs, AppConfig } {
@@ -129,7 +130,7 @@ pub layer Site: http.App needs { AppConfig, Labels, std.sys.Fs, std.sys.Stdio } 
 priv fn parent_of(path: str) -> str { std.path.parent(path) ?? "." }
 
 /// The web files are next to the program in a release, and one folder up in the repository.
-priv fn find_files(dev: bool) -> Config needs { std.sys.Fs, std.sys.Process } fails { zap.core.Problem } {
+pub fn find_files(dev: bool) -> Config needs { std.sys.Fs, std.sys.Process } fails { zap.core.Problem } {
     let home = try { parent_of(std.sys.Fs.resolve(std.sys.Process.self_path()?)?) } catch {
         std.sys.IoError { .. } => fail zap.core.Problem { text: "cannot find the folder this program is in" },
     }

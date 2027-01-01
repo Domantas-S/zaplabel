@@ -37,7 +37,7 @@ priv fn loaded(s: Stored, first: u64, n: u64) -> Vec<zap.core.Loaded> {
     [s.log.loaded(s.data.items[i], s.data.suggestions.by_item.get_cloned(s.data.items[i].id)) for i in from..to]
 }
 
-priv fn first_page(s: Stored) -> zap.core.Start {
+pub fn first_page(s: Stored) -> zap.core.Start {
     let marks = std.bytes.Bytes.with_capacity(s.data.items.len())
     let first: Option<u64> = .None
     for i in 0..s.data.items.len() {
