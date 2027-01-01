@@ -457,7 +457,7 @@ A website for Vercel, made of plain files. The first page asks for the visitor's
 
 ## Open problems
 
-- On 1 January 2027, the `clips` test failed once on GitHub ("the segment did not repeat"). The screenshot shows a jump back to 3.00 s that did not finish within three seconds: the picture was still from about 10 s. The cause is unknown. The same commit passed in another run, and 17 more runs in the codespace passed. If it happens again, look at the range requests for `film.webm` first.
+- A jump in a video sometimes does not finish, so playing does not start. The `clips` test then fails with "the segment did not repeat": the time shown is 3.00 s, but the picture is still from about 10 s, more than three seconds later. This happened once on GitHub, and here in 2 of about 30 runs, both while other tests were running. It did not happen in 48 runs with Chrome's logging on (`--log-net-log`), so the cause is unknown. The browser test only covers the program's own server, not the website. Look at the range requests for `film.webm` first.
 
 ## Not in v1
 

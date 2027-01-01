@@ -94,11 +94,16 @@ pub fn Tab.go(mut t: Tab, url: str)
 pub fn Tab.html(mut t: Tab) -> str
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
 {
-    let doc = t.call("DOM.getDocument", "{\"depth\":0}")?
-    let c = std.json.Cursor.new(std.bytes.of_str(doc))
-    let node: Option<u64> = try { c.field("root")?.field("nodeId")?.as_u64()? }
-    // The document can be replaced between the two calls while a page loads. Callers look again.
-    text_at(t.call("DOM.getOuterHTML", "{\"nodeId\":${node ?? 0u64}}") ?? "{}", "outerHTML")
+    // The document can be replaced between the two calls while a page loads. Then there is nothing, so look again.
+    for _i in 0..20u64 {
+        let doc = t.call("DOM.getDocument", "{\"depth\":0}")?
+        let c = std.json.Cursor.new(std.bytes.of_str(doc))
+        let node: Option<u64> = try { c.field("root")?.field("nodeId")?.as_u64()? }
+        let html = text_at(t.call("DOM.getOuterHTML", "{\"nodeId\":${node ?? 0u64}}") ?? "{}", "outerHTML")
+        if !html.is_empty() { return html }
+        std.time.sleep(std.time.millis(10))
+    }
+    ""
 }
 
 /// Waits until the page's HTML has `text` in it.
