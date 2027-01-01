@@ -30,6 +30,8 @@ pub struct Project {
     pub task: Task = .Classify
     /// A JSONL or CSV file in the dataset folder. Left out: every image and `.txt` file in it.
     pub items: str = ""
+    /// A JSONL file in the dataset folder with a model's suggestions.
+    pub suggestions: str = ""
     /// Heading above the labels.
     pub question: str = "Labels"
     /// Whether an item can have several labels.

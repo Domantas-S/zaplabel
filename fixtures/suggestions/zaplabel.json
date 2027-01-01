@@ -1,0 +1,20 @@
+{
+  "name": "suggested-topics",
+  "items": "items.jsonl",
+  "suggestions": "suggestions.jsonl",
+  "question": "Topic",
+  "labels": [
+    {
+      "name": "Billing"
+    },
+    {
+      "name": "Delivery"
+    },
+    {
+      "name": "Returns"
+    },
+    {
+      "name": "Account"
+    }
+  ]
+}

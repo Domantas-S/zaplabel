@@ -120,7 +120,7 @@ pub fn still_fits(text: str, a: Annotation) -> bool {
 }
 
 /// Reading order. Of two that start together, the longer comes first.
-priv fn before(a: Annotation, b: Annotation) -> bool {
+fn before(a: Annotation, b: Annotation) -> bool {
     let (x, y) = (range_of(a) ?? Range { start: 0u64, end: 0u64 }, range_of(b) ?? Range { start: 0u64, end: 0u64 })
     if x.start != y.start { x.start < y.start } else { x.end > y.end }
 }

@@ -1,0 +1,259 @@
+/// Writes finished labels in the formats that other tools read. Pure: returns the file as text.
+namespace zap.core
+
+@derive(Copy, Eq, Show)
+pub enum Format { Jsonl, Csv, Coco }
+
+/// Chosen by the name of the file to write.
+pub fn format_of(path: str) -> Option<Format> {
+    let p = std.text.ascii_lower_str(path)
+    if p.ends_with(".jsonl") { .Some(.Jsonl) } else if p.ends_with(".csv") { .Some(.Csv) } else if p.ends_with(".json") { .Some(.Coco) } else { .None }
+}
+
+/// How the export went, and how good the suggestions were.
+@derive(Copy, Eq, Show)
+pub struct Tally {
+    pub done: u64 = 0u64
+    pub skipped: u64 = 0u64
+    pub open: u64 = 0u64
+    /// Finished items that had a suggestion: accepted as it was, or changed.
+    pub agreed: u64 = 0u64
+    pub changed: u64 = 0u64
+}
+
+pub fn tally(all: [Loaded]) -> Tally {
+    let t = Tally {}
+    for l in all {
+        match l.state.status {
+            .Done => {
+                t.done += 1u64
+                if l.suggested is .Some(g) { if same_marks(l.state.annotations, g.annotations) { t.agreed += 1u64 } else { t.changed += 1u64 } }
+            },
+            .Skipped => t.skipped += 1u64,
+            .Open => t.open += 1u64,
+        }
+    }
+    t
+}
+
+@derive(Eq, Show, std.Json)
+priv struct Line {
+    id: str
+    @std.Json(omit_empty)
+    text: str = ""
+    @std.Json(omit_empty)
+    image: str = ""
+    @std.Json(omit_empty)
+    audio: str = ""
+    @std.Json(omit_empty)
+    video: str = ""
+    flagged: bool
+    annotations: Vec<Annotation>
+    @std.Json(omit_empty)
+    suggested: Option<Suggested> = .None
+    /// Whether the person changed the suggestion.
+    @std.Json(omit_empty)
+    changed: Option<bool> = .None
+}
+
+/// One finished item per line.
+pub fn to_jsonl(all: [Loaded]) -> str {
+    let out = ""
+    for l in all {
+        if l.state.status != .Done { continue }
+        let line = Line {
+            id: l.item.id.clone(), text: l.item.text.clone(), image: l.item.image.clone(),
+            flagged: l.state.flagged, annotations: l.state.annotations.clone(), suggested: l.suggested.clone(),
+        }
+        if is_sound(l.item.clip) { line.audio = l.item.clip.clone() } else { line.video = l.item.clip.clone() }
+        if l.suggested is .Some(g) { line.changed = .Some(!same_marks(l.state.annotations, g.annotations)) }
+        out.push(std.json.encode(line))
+        out.push("\n")
+    }
+    out
+}
+
+priv fn csv_cell(s: str) -> str {
+    if !(s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r")) { return s.clone() }
+    "\"${std.text.join(s.split("\""), "\"\"")}\""
+}
+
+priv fn words_cell(s: Option<str>) -> str { if s is .Some(t) { csv_cell(t) } else { "" } }
+
+priv fn number(p: Option<Place>) -> str { if p is .Some(x) { std.json.encode(x) } else { "" } }
+
+/// One row per label, span, box or segment. A finished item with nothing on it gets one row without a
+/// label, so that it can be told from an unfinished one.
+pub fn to_csv(p: Project, all: [Loaded]) -> str {
+    let names: Vec<str> = ["id"]
+    // The other tasks have the quote, and repeating a long text for every mark would swell the file.
+    if p.task == .Classify { names.push("text") }
+    if p.task != .Spans { names.push("file") }
+    names.push("flagged")
+    names.push("label")
+    match p.task {
+        .Classify => {},
+        .Spans => for n in ["start", "end", "quote"] { names.push(n.clone()) },
+        .Boxes => for n in ["x", "y", "width", "height"] { names.push(n.clone()) },
+        .Segments => for n in ["start", "end"] { names.push(n.clone()) },
+    }
+    if p.transcribe { names.push("transcript") }
+    let guided = false
+    for l in all { if l.suggested is .Some(_) { guided = true } }
+    if guided { names.push("suggested") }
+    let out = "${std.text.join(names, ",")}\n"
+    for l in all {
+        if l.state.status != .Done { continue }
+        let rows = l.state.annotations.clone()
+        let whole = if p.task == .Classify { words_of(rows, .None) } else { "" }
+        // The words for a whole clip go next to its label.
+        if p.task == .Classify { rows = [a.clone() for a in l.state.annotations if a.kind != "text"] }
+        if rows.is_empty() { rows.push(Annotation { kind: "" }) }
+        for a in rows {
+            let cells: Vec<str> = []
+            for n in names {
+                cells.push(match n {
+                    "id" => csv_cell(l.item.id),
+                    "text" => csv_cell(l.item.text),
+                    "file" => csv_cell(if l.item.clip.is_empty() { l.item.image } else { l.item.clip }),
+                    "flagged" => if l.state.flagged { "true" } else { "false" },
+                    "label" => csv_cell(a.label),
+                    "start" => number(a.start),
+                    "end" => number(a.end),
+                    "quote" => words_cell(a.quote),
+                    "x" => number(a.x),
+                    "y" => number(a.y),
+                    "width" => number(a.width),
+                    "height" => number(a.height),
+                    "transcript" => if p.task == .Classify { csv_cell(whole) } else { words_cell(a.text) },
+                    // Whether this very mark was suggested. Empty if the item had no suggestion.
+                    _ => if a.kind.is_empty() { "" } else if l.suggested is .Some(g) { if has_mark(g.annotations, a) { "true" } else { "false" } } else { "" },
+                })
+            }
+            out.push(std.text.join(cells, ","))
+            out.push("\n")
+        }
+    }
+    out
+}
+
+/// The size of a picture in pixels.
+@derive(Copy, Eq, Show)
+pub struct Size { pub width: u64, pub height: u64 }
+
+@derive(Eq, Show, std.Json)
+priv struct CocoInfo { description: str }
+
+@derive(Eq, Show, std.Json)
+priv struct CocoImage {
+    id: u64
+    file_name: str
+    @std.Json(omit_empty)
+    width: Option<u64>
+    @std.Json(omit_empty)
+    height: Option<u64>
+}
+
+@derive(Eq, Show, std.Json)
+priv struct CocoCategory { id: u64, name: str, supercategory: str }
+
+@derive(Eq, Show, std.Json)
+priv struct CocoBox {
+    id: u64
+    image_id: u64
+    category_id: u64
+    /// Left, top, width and height.
+    bbox: Vec<Place>
+    area: Place
+    segmentation: Vec<u64>
+    iscrowd: u64
+}
+
+@derive(Eq, Show, std.Json)
+priv struct Coco {
+    info: CocoInfo
+    licenses: Vec<u64>
+    images: Vec<CocoImage>
+    annotations: Vec<CocoBox>
+    categories: Vec<CocoCategory>
+}
+
+/// Boxes as COCO object detection. `sizes` has the size of each item's picture, where it is known. An
+/// image keeps its number as more items are finished, because it is the item's place in the dataset.
+pub fn to_coco(p: Project, all: [Loaded], sizes: [Option<Size>]) -> str {
+    let names = [l.name.clone() for l in p.labels]
+    let images: Vec<CocoImage> = []
+    let boxes: Vec<CocoBox> = []
+    for i in 0..all.len() {
+        let l = all[i]
+        if l.state.status != .Done { continue }
+        let size: Option<Size> = if i < sizes.len() { sizes[i] } else { .None }
+        let (width, height): (Option<u64>, Option<u64>) = if size is .Some(s) { (.Some(s.width), .Some(s.height)) } else { (.None, .None) }
+        images.push(CocoImage { id: i + 1u64, file_name: l.item.image.clone(), width, height })
+        for a in l.state.annotations {
+            let .Some(r) = box_of(a) else { continue }
+            let k = names.find_index { n => n == a.label } ?? names.len()
+            // A label that was taken out of the project since.
+            if k == names.len() { names.push(a.label.clone()) }
+            boxes.push(CocoBox {
+                id: boxes.len() + 1u64, image_id: i + 1u64, category_id: k + 1u64,
+                bbox: [Place { value: r.x }, Place { value: r.y }, Place { value: r.w }, Place { value: r.h }],
+                area: Place { value: r.w * r.h }, segmentation: [], iscrowd: 0u64,
+            })
+        }
+    }
+    let categories = [CocoCategory { id: k + 1u64, name: names[k].clone(), supercategory: "" } for k in 0..names.len()]
+    std.json.encode(Coco { info: CocoInfo { description: p.name.clone() }, licenses: [], images, annotations: boxes, categories })
+}
+
+priv fn be(b: [u8], at: u64, n: u64) -> u64 {
+    let v: u64 = 0u64
+    for i in 0..n { v = v * 256u64 + b[at + i].to_u64() }
+    v
+}
+
+priv fn le(b: [u8], at: u64, n: u64) -> u64 {
+    let v: u64 = 0u64
+    for i in 0..n { v = v * 256u64 + b[at + n - 1u64 - i].to_u64() }
+    v
+}
+
+/// The size of a PNG or JPEG as browsers show it, read from the start of the file. Other kinds give None.
+pub fn picture_size(b: [u8]) -> Option<Size> {
+    if b.len() > 24u64 && be(b, 0u64, 8u64) == 0x89504E470D0A1A0Au64 { return .Some(Size { width: be(b, 16u64, 4u64), height: be(b, 20u64, 4u64) }) }
+    if b.len() < 4u64 || be(b, 0u64, 2u64) != 0xFFD8u64 { return .None }
+    let turned = false
+    let at: u64 = 2u64
+    while at + 9u64 <= b.len() {
+        if b[at] != 0xFFu8 { return .None }
+        let code = b[at + 1u64]
+        // Bytes that only fill up space.
+        if code == 0xFFu8 { at += 1u64; continue }
+        let len = be(b, at + 2u64, 2u64)
+        if code == 0xE1u8 && at + 2u64 + len <= b.len() { turned = turned || is_turned(b[at + 4u64..at + 2u64 + std.num.max(len, 2u64)]) }
+        // The frame header. C4, C8 and CC mean something else.
+        if code >= 0xC0u8 && code <= 0xCFu8 && code != 0xC4u8 && code != 0xC8u8 && code != 0xCCu8 {
+            let (h, w) = (be(b, at + 5u64, 2u64), be(b, at + 7u64, 2u64))
+            return if turned { .Some(Size { width: h, height: w }) } else { .Some(Size { width: w, height: h }) }
+        }
+        at += 2u64 + len
+    }
+    .None
+}
+
+/// Whether Exif data says that the picture is stored on its side.
+priv fn is_turned(b: [u8]) -> bool {
+    if b.len() < 16u64 || be(b, 0u64, 6u64) != 0x457869660000u64 { return false }
+    let t = b[6u64..b.len()]
+    let little = t[0] == 'I'
+    let from = if little { le(t, 4u64, 4u64) } else { be(t, 4u64, 4u64) }
+    if from + 2u64 > t.len() { return false }
+    let n = if little { le(t, from, 2u64) } else { be(t, from, 2u64) }
+    for i in 0..n {
+        let e = from + 2u64 + i * 12u64
+        if e + 12u64 > t.len() { return false }
+        let tag = if little { le(t, e, 2u64) } else { be(t, e, 2u64) }
+        if tag == 0x0112u64 { return (if little { le(t, e + 8u64, 2u64) } else { be(t, e + 8u64, 2u64) }) >= 5u64 }
+    }
+    false
+}

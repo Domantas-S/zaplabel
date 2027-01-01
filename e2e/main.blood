@@ -4,7 +4,7 @@ namespace zap.e2e
 
 @derive(cli.Command)
 pub struct Args {
-    @cli.Command(long: "test", help: "text, pictures, photos, offline, closed, keys, missing, spans, boxes, clips or whole")
+    @cli.Command(long: "test", help: "text, pictures, photos, offline, closed, keys, missing, spans, boxes, clips, whole, suggest or suggest-boxes")
     pub which: str
     @cli.Command(long: "chrome", help: "Path to Chromium")
     pub chrome: str
@@ -43,12 +43,12 @@ priv fn Server.start(root: str, data: str) -> Server needs { std.sys.Process, st
 }
 
 /// Kills the server the way a crash would, with no chance to tidy up.
-priv fn Server.crash(s: Server) needs { std.sys.Process } fails { Failed } {
+fn Server.crash(s: Server) needs { std.sys.Process } fails { Failed } {
     std.sys.Process.kill(s.child.pid().to_u64(), 9i32) catch { _ => fail Failed { what: "could not kill the server" } }
 }
 
 /// Starts it again on the same port and data.
-priv fn Server.again(mut s: Server, root: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Failed } {
+fn Server.again(mut s: Server, root: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { Failed } {
     let (child, _port) = start_server(root, s.data, s.port)?
     let old = std.mem.replace(mut s.child, move child)
     std.sys.IoChild.abort(move old)
@@ -67,13 +67,13 @@ fn read_log(data: str) -> zap.core.Log needs { std.sys.Fs } fails { Failed } {
 
 fn expect(ok: bool, what: str) fails { Failed } { if !ok { fail Failed { what: what.clone() } } }
 
-priv fn count(log: zap.core.Log, status: zap.core.Status) -> u64 {
+fn count(log: zap.core.Log, status: zap.core.Status) -> u64 {
     let n: u64 = 0u64
     log.states.for_each { _id, s => if s.status == status { n += 1u64 } }
     n
 }
 
-priv fn labels_of(log: zap.core.Log, id: str) -> str {
+fn labels_of(log: zap.core.Log, id: str) -> str {
     std.text.join([a.label.clone() for a in log.state(id).annotations], "+")
 }
 
@@ -640,7 +640,8 @@ priv fn run_test(args: Args)
     let work = "${args.shots}/run-${args.which}"
     std.sys.Fs.make_dir_all(work) catch { _ => fail Failed { what: "could not make ${work}" } }
     let from = match args.which {
-        "pictures" | "missing" | "boxes" => "target/pictures",
+        "suggest" => "fixtures/suggestions",
+        "pictures" | "missing" | "boxes" | "suggest-boxes" => "target/pictures",
         "photos" => "target/photos",
         "spans" => "fixtures/interviews",
         "clips" => "target/clips",
@@ -653,6 +654,7 @@ priv fn run_test(args: Args)
         let config = "{\"name\":\"coloured-boxes\",\"task\":\"boxes\",\"labels\":[{\"name\":\"Red\"},{\"name\":\"Blue\"},{\"name\":\"Yellow\"},{\"name\":\"Green\"}]}"
         std.sys.Fs.write("${data}/zaplabel.json", std.bytes.of_str(config)) catch { _ => fail Failed { what: "could not write the config" } }
     }
+    if args.which == "suggest-boxes" { suggest_boxes(data)? }
     if args.which == "boxes" { turn_picture("${data}/pictures/004.jpg")? }
     if args.which == "missing" {
         std.sys.Fs.remove("${data}/pictures/002.jpg") ?? ()
@@ -682,6 +684,8 @@ priv fn run_test(args: Args)
         "spans" => try test_spans(mut t, s, args.shots),
         "boxes" => try test_boxes(mut t, s, args.shots),
         "clips" => try test_clips(mut t, s, args.shots),
+        "suggest" => try test_suggest(mut t, mut s, args.root, args.shots),
+        "suggest-boxes" => try test_suggest_boxes(mut t, s, args.root, args.shots),
         "whole" => try test_whole(mut t, s, args.shots),
         _ => .Err(Failed { what: "there is no such test" }),
     }

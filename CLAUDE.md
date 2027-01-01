@@ -74,4 +74,5 @@ Approved in step 2: [Zaplabel labelling screens](https://claude.ai/artifact/6Hgm
 - **Sizes:** 30/1.5 text to classify (23 for longer texts, 16 for very long ones), 23/2.15 text with spans, 20 transcript, 16 labels, 14 everything else, 13 rail headings, 12 small keycaps. Weights 400, 500, 600.
 - **Spacing:** steps of 4 px. 24 px page edge, 16 px rail edge, 8 px between rail rows. Label rows 48 px high, other targets at least 44 px.
 - **Corners:** 10 px buttons and label rows, 6 px keycaps and segments, 4 px pictures, 14 px dialogs.
+- **Suggestions (added in step 7, not in the approved screens):** a line above the labels says where they came from. A label that is suggested but not accepted has a dashed outline.
 - **Progress strip:** one cell per item. Current is tall ink, done is muted, to do is a low cell, flagged is yellow with an ink edge, skipped is hollow, unsaved is red.

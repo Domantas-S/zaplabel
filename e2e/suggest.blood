@@ -1,0 +1,99 @@
+/// Tests for suggestions from a model, and for export.
+namespace zap.e2e
+
+/// Runs the export and returns the new file. Fails if the server says it did not work.
+priv fn export_to(root: str, data: str, path: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Failed } {
+    std.sys.Fs.remove(path) ?? ()
+    let cmd = std.sys.command("${root}/target/zaplabel")
+    for a in ["--data", data.clone(), "--export", path.clone()] { std.sys.arg(mut cmd, a) }
+    let _ = std.sys.Process.run(cmd) catch { _ => fail Failed { what: "could not export to ${path}" } }
+    std.sys.Fs.read_text(path) catch { _ => fail Failed { what: "no ${path}" } }
+}
+
+fn test_suggest(mut t: Tab, mut s: Server, root: str, shots: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Process, tls.Tls } fails { Failed }
+{
+    t.wait("Suggested by topic-model-2")?
+    t.wait("aria-pressed=\"true\"")?
+    wait_saved(mut t)?
+    t.shot("${shots}/suggest.png")?
+    t.shot("${shots}/suggest-dark.png", "dark")?
+    t.key("Enter")?
+    // Its own key agrees with it, too.
+    t.wait("2 / 8")?
+    t.key("2")?
+    t.key("Enter")?
+    t.wait("3 / 8")?
+    t.key("3")?
+    t.wait("Changed from what topic-model-2 suggested")?
+    t.shot("${shots}/suggest-changed.png")?
+    t.key("z")?
+    t.wait("Suggested by topic-model-2")?
+    t.key("3")?
+    t.key("Enter")?
+    t.wait("4 / 8")?
+    t.key("x")?
+    t.wait("Nothing found by topic-model-2")?
+    t.key("Enter")?
+    t.wait("Choose a label first")?
+    t.key("4")?
+    t.key("Enter")?
+    t.wait("6 / 8")?
+    wait_saved(mut t)?
+    // Only what was accepted is stored: not the suggestions for items 6 to 8.
+    s.crash()?
+    let log = read_log(s.data)?
+    expect(count(log, .Done) == 4u64 && log.state("q-6").annotations.is_empty(), "${count(log, .Done)} items are done")?
+    let old = log.suggested.get_cloned("q-3")
+    expect(labels_of(log, "q-3") == "Returns" && old is .Some(g) && g.annotations[0].label == "Delivery", "q-3 lost its suggestion")?
+    // Without the suggestions file, the finished items still know what was suggested.
+    let config = std.sys.Fs.read_text("${s.data}/zaplabel.json") catch { _ => fail Failed { what: "no config" } }
+    std.sys.Fs.write("${s.data}/suggestions.jsonl", std.bytes.of_str("")) catch { _ => fail Failed { what: "could not write" } }
+    expect(config.contains("suggestions.jsonl"), "the config has no suggestions")?
+    s.again(root)?
+    t.go("http://127.0.0.1:${s.port}/")?
+    t.wait("No suggestion for this item")?
+    keys(mut t, "k", 3u64)?
+    t.wait("3 / 8")?
+    t.wait("Changed from what topic-model-2 suggested")?
+    t.key("k")?
+    t.wait("Accepted as suggested by topic-model-2")?
+    let csv = export_to(root, s.data, "${shots}/suggest.csv")?
+    expect(csv == "id,text,file,flagged,label,suggested\nq-1,You charged me twice for the same order.,,false,Billing,true\nq-2,\"My parcel says delivered, but it is not here.\",,false,Delivery,true\nq-3,The jacket is too small. How do I send it back?,,false,Returns,false\nq-5,Do you have a shop in Ghent?,,false,Account,false\n", "the CSV is ${csv}")?
+    let lines = export_to(root, s.data, "${shots}/suggest.jsonl")?
+    expect(lines.lines().len() == 4u64, "the JSONL is ${lines}")?
+}
+
+/// Two boxes on the first picture, as a model would write them: fractions, and no picture size.
+fn suggest_boxes(data: str) needs { std.sys.Fs } fails { Failed } {
+    let config = "{\"name\":\"coloured-boxes\",\"task\":\"boxes\",\"suggestions\":\"model.jsonl\",\"labels\":[{\"name\":\"Red\"},{\"name\":\"Blue\"},{\"name\":\"Yellow\"},{\"name\":\"Green\"}]}"
+    let lines = "{\"item_id\":\"pictures/001.jpg\",\"model\":\"boxes-1\",\"annotations\":[{\"kind\":\"box\",\"label\":\"Red\",\"x\":83.25,\"y\":120.5,\"width\":419.5,\"height\":360},{\"kind\":\"box\",\"label\":\"Blue\",\"x\":900,\"y\":700,\"width\":200,\"height\":200}]}\n"
+    for f in [("zaplabel.json", config), ("model.jsonl", lines)] {
+        std.sys.Fs.write("${data}/${f.0}", std.bytes.of_str(f.1)) catch { _ => fail Failed { what: "could not write ${f.0}" } }
+    }
+}
+
+fn test_suggest_boxes(mut t: Tab, s: Server, root: str, shots: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Process, tls.Tls } fails { Failed }
+{
+    t.wait("2 on this item")?
+    t.wait("Suggested by boxes-1")?
+    t.wait_gone("Loading the picture")?
+    t.shot("${shots}/suggest-boxes.png")?
+    // The second box is wrong. Delete it, and move the first by one pixel, which also puts it on a whole one.
+    keys(mut t, "Tab", 2u64)?
+    t.wait("Blue chosen")?
+    t.key("Backspace")?
+    t.wait("Changed from what boxes-1 suggested")?
+    t.key("Tab")?
+    t.key("ArrowRight")?
+    t.key("Enter")?
+    t.wait("No suggestion for this item")?
+    t.key("Enter")?
+    t.wait("3 / 100")?
+    wait_saved(mut t)?
+    let json = export_to(root, s.data, "${shots}/suggest-boxes.json")?
+    expect(json.contains("{\"id\":1,\"file_name\":\"pictures/001.jpg\",\"width\":1600,\"height\":1200}"), "no size in ${json}")?
+    expect(json.contains("{\"id\":2,\"file_name\":\"pictures/002.jpg\""), "a picture without boxes is missing from ${json}")?
+    expect(json.contains("\"bbox\":[84,121,419.5,360]"), "the wrong box in ${json}")?
+}

@@ -7,6 +7,8 @@ namespace zap.core
 pub struct Loaded {
     pub item: Item
     pub state: ItemState = ItemState {}
+    @std.Json(omit_empty)
+    pub suggested: Option<Suggested> = .None
 }
 
 /// What the browser gets first: the project, a mark for every item and the items around the start.
@@ -146,8 +148,9 @@ priv fn put(mut s: Session, what: str, move state: ItemState) -> Option<Event> {
             status: state.status,
             flagged: state.flagged,
             annotations: state.annotations.clone(),
+            suggested: l.suggested.clone(),
         }
-        s.items[at] = .Some(Loaded { item: l.item.clone(), state: move state })
+        s.items[at] = .Some(Loaded { item: l.item.clone(), state: move state, suggested: l.suggested.clone() })
         return .Some(move e)
     }
     .None
@@ -169,6 +172,8 @@ pub fn Session.choose(mut s: Session, i: u64) -> Option<Event> {
     let had = s.has_label(name)
     let multi = s.project.multi
     let .Some(l) = s.now() else { return .None }
+    // Pressing the key of a suggested label agrees with it, and must not take it off.
+    if !multi && had && l.untouched() { return .None }
     let words = [a.clone() for a in l.state.annotations if a.kind == "text"]
     let marks: Vec<Annotation> = []
     if multi {

@@ -4,6 +4,7 @@ namespace zap.server
 pub struct Dataset {
     pub project: zap.core.Project
     pub items: Vec<zap.core.Item>
+    pub suggestions: zap.core.Suggestions
     /// The folder, without symbolic links.
     pub dir: str
 }
@@ -34,6 +35,12 @@ priv fn scan(dir: str, inside: str, mut items: Vec<zap.core.Item>)
     }
 }
 
+priv fn check_inside(file: str, what: str) fails { zap.core.Problem } {
+    if file.starts_with("/") || file.split("/").contains("..") {
+        fail zap.core.Problem { text: "\"${what}\" must name a file inside the dataset folder" }
+    }
+}
+
 priv fn read_items(dir: str, file: str) -> Vec<zap.core.Item>
     needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, zap.core.Problem }
 {
@@ -42,9 +49,7 @@ priv fn read_items(dir: str, file: str) -> Vec<zap.core.Item>
         scan(dir, "", mut items)?
         return items
     }
-    if file.starts_with("/") || file.split("/").contains("..") {
-        fail zap.core.Problem { text: "\"items\" must name a file inside the dataset folder" }
-    }
+    check_inside(file, "items")?
     let path = std.path.join(dir, file)
     if file.ends_with(".csv") { zap.core.parse_csv(std.sys.Fs.read_text(path)?)? } else { zap.core.parse_jsonl(std.sys.Fs.read(path)?)? }
 }
@@ -58,7 +63,11 @@ pub fn load_dataset(folder: str) -> Dataset needs { std.sys.Fs } fails { zap.cor
         zap.core.check_items(items, project.task)?
         for i in items { if !i.clip.is_empty() { project.clips = true } }
         project.check_keys()?
-        Dataset { project, items, dir }
+        let suggestions = if project.suggestions.is_empty() { zap.core.Suggestions {} } else {
+            check_inside(project.suggestions, "suggestions")?
+            zap.core.parse_suggestions(std.sys.Fs.read(std.path.join(dir, project.suggestions))?, project, items)?
+        }
+        Dataset { project, items, suggestions, dir }
     } catch {
         zap.core.Problem { text } => fail zap.core.Problem { text },
         std.sys.IoError { path, .. } => fail zap.core.Problem { text: "cannot read ${path}" },

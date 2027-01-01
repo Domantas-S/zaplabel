@@ -404,11 +404,33 @@ priv fn draw_label(s: State, mut v: web.View<Msg>, i: u64, off: bool) {
     let on = if spans { chosen_label(s) == l.name || since is .Some(_) } else { s.session.has_label(l.name) }
     plain_button(mut v, "label-${i}", "label", .Choose(i), off) { v =>
         if on { v.class("on") }
+        if on && !spans && s.session.now() is .Some(now) && now.untouched() { v.class("suggested") }
         v.aria(.Pressed(on))
         cap(mut v, l.key, on, true)
         if spans { v.span(class: "swatch") { v => v.class(tint(s, l.name)) } }
         v.span { v => v.text(l.name) }
         if since is .Some(t) { v.span(class: "since") { v => v.text("${std.text.fmt_f64_fixed(std.num.max(s.clip.time - t, t - s.clip.time), 1u64)} s") } }
+    }
+}
+
+/// Where the labels on screen came from. The line keeps its room, so the labels do not move.
+priv fn draw_suggested(s: State, mut v: web.View<Msg>) {
+    let .Some(l) = s.session.now() else { return }
+    v.p(class: "suggested-by") { v =>
+        let .Some(g) = l.suggested else { v.text("No suggestion for this item"); return }
+        let who = if g.model.is_empty() { "the model" } else { g.model.clone() }
+        if l.untouched() {
+            if g.annotations.is_empty() { v.text("Nothing found by ${who}"); return }
+            v.text("Suggested by ${who}. ")
+            cap(mut v, s.session.project.keys.accept)
+            v.text(" accepts")
+        } else if l.state.status == .Skipped {
+            v.text("Skipped")
+        } else if zap.core.same_marks(l.state.annotations, g.annotations) {
+            v.text("Accepted as suggested by ${who}")
+        } else {
+            v.text("Changed from what ${who} suggested")
+        }
     }
 }
 
@@ -440,6 +462,7 @@ priv fn draw_rail(s: State, mut v: web.View<Msg>) {
             if project.task != .Classify { v.class("two-lines") }
             v.text(if s.typing { "Hotkeys are off while you type" } else if times { clip_rail_text(s) } else if spans { selection_text(s) } else if boxes { box_text(s) } else if project.multi { "${project.question}, choose all that apply" } else { project.question.clone() })
         }
+        if !project.suggestions.is_empty() { draw_suggested(s, mut v) }
         for i in 0..project.labels.len() { draw_label(s, mut v, i, off) }
         if project.task != .Classify { draw_marks(s, mut v) }
         v.div(class: "actions") { v =>

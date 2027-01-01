@@ -1,0 +1,131 @@
+/// Suggestions from a model. An item nobody has labelled starts from its suggestion.
+namespace zap.core
+
+/// One line of a suggestions file. It looks like a line of `labels.jsonl`; other fields are ignored.
+@derive(Eq, Show, std.Json)
+priv struct SuggestionLine {
+    item_id: str
+    model: str = ""
+    annotations: Vec<Annotation> = []
+}
+
+/// What a suggestions file holds.
+pub struct Suggestions {
+    pub by_item: Map<str, Suggested> = Map.new()
+    /// Lines about items that are not in the dataset.
+    pub strangers: u64 = 0u64
+}
+
+/// Whether `a` is one of `all`.
+fn has_mark(all: [Annotation], a: Annotation) -> bool {
+    for x in all { if x == a { return true } }
+    false
+}
+
+/// Whether two lists hold the same marks, in any order.
+pub fn same_marks(a: [Annotation], b: [Annotation]) -> bool {
+    if a.len() != b.len() { return false }
+    for x in a { if !has_mark(b, x) { return false } }
+    for x in b { if !has_mark(a, x) { return false } }
+    true
+}
+
+/// Whether the item still shows exactly what was suggested, and nobody has accepted it.
+pub fn Loaded.untouched(l: Loaded) -> bool {
+    let .Some(g) = l.suggested else { return false }
+    l.state.status == .Open && same_marks(l.state.annotations, g.annotations)
+}
+
+/// An item as the user gets it. What a person did always comes before a suggestion.
+pub fn Log.loaded(log: Log, item: Item, suggestion: Option<Suggested>) -> Loaded {
+    let state = log.state(item.id)
+    let old = log.suggested.get_cloned(item.id)
+    let l = Loaded { item: item.clone(), state: move state, suggested: move old }
+    let fresh = l.state.status == .Open && (l.untouched() || l.suggested is .None && l.state.annotations.is_empty())
+    if fresh && suggestion is .Some(g) {
+        l.state.annotations = g.annotations.clone()
+        l.suggested = .Some(g.clone())
+    }
+    l
+}
+
+/// Reads a suggestions file. A suggestion that does not fit the project is refused, because it would only
+/// show up as a mark that is wrong or missing.
+pub fn parse_suggestions(bytes: [u8], project: Project, items: [Item]) -> Suggestions fails { Problem } {
+    let at_item: Map<str, u64> = Map.new()
+    for i in 0..items.len() { at_item.insert(items[i].id.clone(), i) }
+    let out = Suggestions {}
+    let at: u64 = 0u64
+    let line_no: u64 = 0u64
+    while at < bytes.len() {
+        let end = at
+        while end < bytes.len() && bytes[end] != '\n' { end += 1u64 }
+        line_no += 1u64
+        let line = bytes[at..end]
+        at = end + 1u64
+        if std.text.from_utf8_lossy(line).trim().is_empty() { continue }
+        let s = std.json.decode_bytes<SuggestionLine>(line) catch {
+            std.json.Bad { field, .. } => {
+                let what = if field is .Some(f) { ": something is wrong with \"${f}\"" } else { " is not a suggestion" }
+                fail Problem { text: "line ${line_no} of the suggestions${what}" }
+            },
+        }
+        let .Some(i) = at_item.get_cloned(s.item_id) else { out.strangers += 1u64; continue }
+        if out.by_item.contains(s.item_id) { fail Problem { text: "line ${line_no} of the suggestions: there is already one for \"${s.item_id}\"" } }
+        let marks: Vec<Annotation> = []
+        for a in s.annotations {
+            let fixed = a.clone()
+            let wrong = fit(mut fixed, project, items[i])
+            if !wrong.is_empty() { fail Problem { text: "line ${line_no} of the suggestions: ${wrong}" } }
+            if !has_mark(marks, fixed) { marks.push(move fixed) }
+        }
+        if project.task == .Classify && !project.multi {
+            let n: u64 = 0u64
+            for a in marks { if a.kind == "choice" { n += 1u64 } }
+            if n > 1u64 { fail Problem { text: "line ${line_no} of the suggestions: ${n} labels, but \"multi\" is off" } }
+        }
+        marks.sort_by { a, b => if comes_first(project, a, b) { .Less } else if comes_first(project, b, a) { .Greater } else { .Equal } }
+        out.by_item.insert(s.item_id.clone(), Suggested { model: s.model.clone(), annotations: move marks })
+    }
+    out
+}
+
+/// The order that the app keeps marks in.
+priv fn comes_first(p: Project, a: Annotation, b: Annotation) -> bool {
+    match p.task {
+        .Classify => label_at(p, a.label) < label_at(p, b.label),
+        .Spans => before(a, b),
+        .Boxes => false,
+        .Segments => (a.start ?? Place { value: 0.0 }).value < (b.start ?? Place { value: 0.0 }).value,
+    }
+}
+
+/// The label's position, or one past the last.
+fn label_at(p: Project, name: str) -> u64 { p.labels.find_index { l => l.name == name } ?? p.labels.len() }
+
+/// What is wrong with a suggested mark, in words, or nothing. Adds the quote to a span without one.
+priv fn fit(mut a: Annotation, p: Project, item: Item) -> str {
+    if a.kind == "text" && p.task == .Classify && p.transcribe {
+        return if (a.text.clone() ?? "").is_empty() { "a \"text\" without any text" } else { "" }
+    }
+    let kind = match p.task { .Classify => "choice", .Spans => "span", .Boxes => "box", .Segments => "segment" }
+    if a.kind != kind { return "the kind is \"${a.kind}\", but this project needs \"${kind}\"" }
+    if label_at(p, a.label) == p.labels.len() { return "\"${a.label}\" is not a label in zaplabel.json" }
+    match p.task {
+        .Classify => {},
+        .Spans => {
+            let .Some(r) = range_of(a) else { return "a span needs a \"start\" and a later \"end\"" }
+            let n: u64 = 0u64
+            for b in std.bytes.of_str(item.text) { if (b & 0xC0u8) != 0x80u8 { n += 1u64 } }
+            if r.end > n { return "a span ends at ${r.end}, but the text has ${n} code points" }
+            if a.quote is .None { a.quote = .Some(slice(item.text, r.start, r.end)) }
+            if !still_fits(item.text, a) { return "the text from ${r.start} to ${r.end} is \"${slice(item.text, r.start, r.end)}\", not \"${a.quote.clone() ?? ""}\"" }
+        },
+        .Boxes => {
+            let .Some(r) = box_of(a) else { return "a box needs \"x\", \"y\", \"width\" and \"height\"" }
+            if r.x < 0.0 || r.y < 0.0 { return "a box starts outside the picture" }
+        },
+        .Segments => if segment_of(a) is .None { return "a segment needs a \"start\" and a later \"end\"" },
+    }
+    ""
+}

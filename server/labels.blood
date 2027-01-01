@@ -34,7 +34,7 @@ priv fn append_line(path: str, line: str) needs { std.sys.Fs } fails { std.sys.I
 priv fn loaded(s: Stored, first: u64, n: u64) -> Vec<zap.core.Loaded> {
     let from = std.num.min(first, s.data.items.len())
     let to = from + std.num.min(n, s.data.items.len() - from)
-    [zap.core.Loaded { item: s.data.items[i].clone(), state: s.log.state(s.data.items[i].id) } for i in from..to]
+    [s.log.loaded(s.data.items[i], s.data.suggestions.by_item.get_cloned(s.data.items[i].id)) for i in from..to]
 }
 
 priv fn first_page(s: Stored) -> zap.core.Start {
@@ -83,6 +83,10 @@ pub layer Labels.File(state: Shared<Mutex<Stored>>): Labels needs { std.sys.Fs }
     fn dir() -> str { state.with_mutex { s => s.data.dir.clone() } }
 }
 
+fn report_bad_lines(log: zap.core.Log, path: str) needs { std.sys.Stdio } {
+    for n in log.bad_lines { std.sys.Stdio.eprintln("zaplabel: skipped unreadable line ${n} of ${path}") }
+}
+
 /// Reads the log, or creates it, and reports lines that could not be read.
 pub fn load_labels(move data: Dataset) -> Stored needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let path = std.path.join(data.dir, "labels.jsonl")
@@ -93,8 +97,9 @@ pub fn load_labels(move data: Dataset) -> Stored needs { std.sys.Fs, std.sys.Std
         std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(data.dir))?
     }
     let log = zap.core.Log.parse(std.sys.Fs.read(path)?)
-    for i in 0..log.bad_lines.len() {
-        std.sys.Stdio.eprintln("zaplabel: skipped unreadable line ${log.bad_lines[i]} of ${path}")
+    report_bad_lines(log, path)
+    if data.suggestions.strangers > 0u64 {
+        std.sys.Stdio.eprintln("zaplabel: suggestions for items that are not in the dataset, ignored: ${data.suggestions.strangers}")
     }
     Stored { data, log, path }
 }

@@ -65,6 +65,15 @@ pub struct ItemState {
     pub annotations: Vec<Annotation> = []
 }
 
+/// What a model proposed for an item, before anyone looked at it.
+@derive(Eq, Show, std.Json)
+pub struct Suggested {
+    /// Which model, if the file said so.
+    @std.Json(omit_empty)
+    pub model: str = ""
+    pub annotations: Vec<Annotation> = []
+}
+
 /// One line of `labels.jsonl`. `type` says what the user did. The other fields hold the item's
 /// whole state afterwards, so the latest event is all a reader needs.
 @derive(Eq, Show, std.Json)
@@ -78,12 +87,17 @@ pub struct Event {
     pub status: Status = .Done
     pub flagged: bool = false
     pub annotations: Vec<Annotation> = []
+    /// What the user started from. It is in every event, so it outlives the suggestions file.
+    @std.Json(omit_empty)
+    pub suggested: Option<Suggested> = .None
 }
 
 /// What a `labels.jsonl` file holds.
 pub struct Log {
     /// The latest state of each item, by item ID.
     pub states: Map<str, ItemState> = Map.new()
+    /// The suggestion each item was labelled from, for those that had one.
+    pub suggested: Map<str, Suggested> = Map.new()
     pub ids: Set<str> = Set.new()
     /// Lines that could not be read, as 1-based line numbers. Reported, never deleted.
     pub bad_lines: Vec<u64> = []
@@ -93,8 +107,9 @@ pub struct Log {
 
 /// Applies `e` unless its ID was seen before. Returns whether it was new.
 pub fn Log.add(mut log: Log, move e: Event) -> bool {
-    let Event { event_id, item_id, status, flagged, annotations, .. } = e
+    let Event { event_id, item_id, status, flagged, annotations, suggested, .. } = e
     if !log.ids.insert(move event_id) { return false }
+    if move suggested is .Some(g) { log.suggested.insert(item_id.clone(), move g) }
     log.states.insert(move item_id, ItemState { status, flagged, annotations })
     true
 }

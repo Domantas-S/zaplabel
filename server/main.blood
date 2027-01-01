@@ -14,6 +14,8 @@ pub struct Args {
     pub wasm: str
     @cli.Command(long: "port-file", help: "Write the bound port to this file", default: "")
     pub port_file: str
+    @cli.Command(long: "export", help: "Write finished labels to this new .jsonl, .csv or .json (COCO) file, and stop", default: "")
+    pub export: str
     @cli.Command(long: "dev", help: "Turn off caching and load the hot-reload client")
     pub dev: bool
     @cli.Command(long: "db", help: "Ignored; passed by the dev server", default: "")
@@ -137,6 +139,11 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
                 std.sys.Stdio.eprintln("zaplabel: ${args.data}: ${text}")
                 return 1u8
             },
+        }
+        if !args.export.is_empty() {
+            let (said, code) = try { (export_labels(data, args.export)?, 0u8) } catch { zap.core.Problem { text } => (text, 1u8) }
+            std.sys.Stdio.eprintln("zaplabel: ${said}")
+            return code
         }
         let labels = Shared.new_mutex(load_labels(move data)?)
         defer labels.release_mutex()

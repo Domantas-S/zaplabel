@@ -3,7 +3,7 @@
 A fast, keyboard-driven tool for labelling text, images, audio and video. It runs on your own computer, and your data stays there.
 
 > [!WARNING]
-> Zaplabel is at an early stage. You can label text, images, audio and video. Export, polygons and playback speed are not built yet. [PLAN.md](PLAN.md) shows what comes next.
+> Zaplabel is at an early stage. You can label text, images, audio and video. Polygons and playback speed are not built yet. [PLAN.md](PLAN.md) shows what comes next.
 
 ## What it does
 
@@ -12,6 +12,8 @@ A fast, keyboard-driven tool for labelling text, images, audio and video. It run
 - Draw boxes on images, and zoom in to place them to the pixel.
 - Mark when something happens in a sound or video, while it plays, and type what is said.
 - Show the next item at once, and save in the background.
+- Start from a model's suggestions, and accept or correct them.
+- Export to JSONL, CSV or COCO.
 - Keep every label in `labels.jsonl`, a plain text file that is only ever added to.
 - Pick up where you left off. If saving fails, your labels are kept and sent later.
 
@@ -77,6 +79,7 @@ Put a `zaplabel.json` in the folder with your files:
 | `multi` | `true` if an item can have several labels |
 | `question` | Heading above the labels |
 | `items` | A JSONL or CSV file listing the items. Leave it out to label every image, sound, video and `.txt` file in the folder. |
+| `suggestions` | A JSONL file with a model's suggestions, see below |
 | `keys` | Other hotkeys: `accept`, `next`, `previous`, `undo`, `skip`, `flag`, `retry`, `next_mark`, `delete`, `characters`, `new_box`, `zoom_in`, `zoom_out`, `play`, `loops`, `write`, `set_start`, `set_end`, `help`, `close` |
 
 Each row of an `items` file has an `id`, and a `text`, or the path of an `image`, `audio` or `video` file inside the folder:
@@ -88,6 +91,32 @@ Each row of an `items` file has an `id`, and a `text`, or the path of an `image`
 Then run `./target/zaplabel --data path/to/folder`. Your labels are written to `labels.jsonl` in the same folder. `start` and `end` of a mark count Unicode code points, so in Python `text[start:end]` gives the marked text. Boxes are in pixels of the original image, from its top left corner. Segments are in seconds from the start.
 
 Your browser plays the files, so it has to know the format. MP4 (H.264), WebM, MP3 and WAV work in Chrome. Only WAV files get a waveform.
+
+## Use a model's suggestions
+
+Write one line per item, and name the file under `suggestions` in `zaplabel.json`:
+
+```json
+{"item_id": "msg-001", "model": "topic-model-2", "annotations": [{"kind": "choice", "label": "Delivery"}]}
+```
+
+Each item opens with its suggestion filled in. Press `Enter` to accept it, or change it first. `labels.jsonl` keeps both the suggestion and your answer. Try it with `--data fixtures/suggestions`.
+
+The other kinds look like this. Text positions count code points, boxes are in pixels, and segments are in seconds:
+
+```json
+{"kind": "span", "label": "Person", "start": 0, "end": 13}
+{"kind": "box", "label": "Bus", "x": 83, "y": 120, "width": 420, "height": 360}
+{"kind": "segment", "label": "Speaker B", "start": 10.4, "end": 18.9}
+```
+
+## Export
+
+```sh
+./target/zaplabel --data path/to/folder --export finished.csv
+```
+
+The name decides the format: `.jsonl`, `.csv`, or `.json` for COCO (boxes only). Only finished items are written, and a file that already exists is never replaced.
 
 ## Development
 

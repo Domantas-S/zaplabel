@@ -622,3 +622,119 @@ test "clips can be named audio or video" {
     let b = parse_csv("id,video\n2,b.mp4") catch { _ => { assert false; return } }
     assert a[0].clip == "a.mp3" && a[1] == b[0]
 }
+
+priv fn guided(task: Task, multi: bool, lines: str) -> Suggestions fails { Problem } {
+    let labels: Vec<Label> = [Label { name: "A", key: "1" }, Label { name: "B", key: "2" }]
+    let items: Vec<Item> = [Item { id: "i", text: "Hi Zoë 👋, bye", image: "a.png", clip: "a.wav" }]
+    parse_suggestions(std.bytes.of_str(lines), Project { name: "t", task, multi, labels }, items)?
+}
+
+/// Why a suggestion is refused, or nothing.
+priv fn refusal(task: Task, mark: str) -> str {
+    let line = "{\"item_id\":\"i\",\"annotations\":[${mark}]}"
+    try { let _ = guided(task, false, line)?; "" } catch { Problem { text } => text }
+}
+
+test "suggestions are checked against the project" {
+    let g = guided(.Spans, false, "{\"item_id\":\"x\",\"annotations\":[]}\n\n{\"item_id\":\"i\",\"model\":\"m\",\"score\":1,\"annotations\":[{\"kind\":\"span\",\"label\":\"B\",\"start\":10,\"end\":13},{\"kind\":\"span\",\"label\":\"A\",\"start\":3,\"end\":6}]}") catch { _ => { assert false; return } }
+    assert g.strangers == 1u64
+    let .Some(s) = g.by_item.get_cloned("i") else { assert false; return }
+    // In reading order, with the quotes filled in.
+    assert s.model == "m" && s.annotations[0].quote == .Some("Zoë") && s.annotations[1].quote == .Some("bye")
+    assert refusal(.Spans, "{\"kind\":\"span\",\"label\":\"A\",\"start\":3,\"end\":6,\"quote\":\"Zoë \"}") == "line 1 of the suggestions: the text from 3 to 6 is \"Zoë\", not \"Zoë \""
+    assert refusal(.Spans, "{\"kind\":\"span\",\"label\":\"A\",\"start\":3,\"end\":14}") == "line 1 of the suggestions: a span ends at 14, but the text has 13 code points"
+    assert refusal(.Classify, "{\"kind\":\"choice\",\"label\":\"a\"}").contains("\"a\" is not a label")
+    assert refusal(.Classify, "{\"kind\":\"box\",\"label\":\"A\"}").contains("needs \"choice\"")
+    assert refusal(.Classify, "{\"kind\":\"choice\",\"label\":\"A\"},{\"kind\":\"choice\",\"label\":\"B\"}").contains("2 labels")
+    assert refusal(.Boxes, "{\"kind\":\"box\",\"label\":\"A\",\"x\":1,\"y\":1,\"width\":0,\"height\":5}").contains("a box needs")
+    assert refusal(.Segments, "{\"kind\":\"segment\",\"label\":\"A\",\"start\":5,\"end\":4}").contains("a segment needs")
+    assert refusal(.Segments, "{\"kind\":\"segment\",\"label\":\"A\",\"start\":4.5,\"end\":5}") == ""
+    assert refusal(.Classify, "{\"label\":\"A\"}") != ""
+}
+
+priv fn pick(label: str) -> Annotation { Annotation { kind: "choice", label: label.clone() } }
+
+/// A session with one item, as the server would send it.
+priv fn suggested_session(log: Log, suggestion: Option<Suggested>) -> Session {
+    let labels: Vec<Label> = [Label { name: "A", key: "1" }, Label { name: "B", key: "2" }]
+    let item = Item { id: "i", text: "x" }
+    Session.new(Start { project: Project { name: "t", labels }, marks: ".", items: [log.loaded(item, suggestion)] })
+}
+
+test "a suggestion is accepted, and every event keeps it" {
+    let g = Suggested { model: "m", annotations: [pick("A")] }
+    let s = suggested_session(Log {}, .Some(g.clone()))
+    // Pressing its key agrees with it.
+    assert s.choose(0u64) is .None && s.has_label("A")
+    let .Some(e) = s.accept() else { assert false; return }
+    assert e.status == .Done && e.suggested == .Some(g.clone()) && e.annotations == g.annotations
+    assert std.json.encode(e).ends_with("\"suggested\":{\"model\":\"m\",\"annotations\":[{\"kind\":\"choice\",\"label\":\"A\"}]}}")
+    let .Some(u) = s.undo() else { assert false; return }
+    let .Some(l) = s.now() else { assert false; return }
+    assert u.status == .Open && l.untouched()
+}
+
+test "a changed suggestion is kept next to what the person chose" {
+    let g = Suggested { model: "m", annotations: [pick("A")] }
+    let s = suggested_session(Log {}, .Some(g.clone()))
+    let .Some(e) = s.choose(1u64) else { assert false; return }
+    assert e.annotations == [pick("B")] && e.suggested == .Some(g.clone())
+    let log = Log {}
+    e.event_id = "1"
+    let _ = log.add(move e)
+    // A new file does not replace what a person did, or what they started from.
+    let newer = Suggested { model: "m2", annotations: [pick("A")] }
+    let l = log.loaded(Item { id: "i", text: "x" }, .Some(newer.clone()))
+    assert l.state.annotations == [pick("B")] && l.suggested == .Some(g)
+    // An item that was only flagged still gets the newer one.
+    let other = Log {}
+    let _ = other.add(Event { event_id: "1", r#type: "flag", item_id: "i", status: .Open, flagged: true })
+    let f = other.loaded(Item { id: "i", text: "x" }, .Some(newer))
+    assert f.untouched() && f.state.flagged
+    // A person's own draft never becomes a suggestion.
+    let mine = Log {}
+    let _ = mine.add(Event { event_id: "1", r#type: "save", item_id: "i", status: .Done })
+    assert mine.loaded(Item { id: "i", text: "x" }, .Some(Suggested { annotations: [pick("A")] })).suggested is .None
+}
+
+priv fn finished(id: str, move marks: Vec<Annotation>, suggested: Option<Suggested> = .None) -> Loaded {
+    Loaded { item: Item { id: id.clone(), text: "a, \"b\"\nc" }, state: ItemState { status: .Done, annotations: move marks }, suggested: suggested.clone() }
+}
+
+test "export to JSONL and CSV" {
+    let all: Vec<Loaded> = [
+        finished("1", [pick("A")], .Some(Suggested { model: "m", annotations: [pick("A")] })),
+        finished("2", [pick("A"), pick("B")], .Some(Suggested { annotations: [pick("B")] })),
+        finished("3", []),
+        Loaded { item: Item { id: "4", text: "open" } },
+    ]
+    let t = tally(all)
+    assert t == Tally { done: 3u64, open: 1u64, agreed: 1u64, changed: 1u64 }
+    let p = Project { name: "t", multi: true, labels: [Label { name: "A", key: "1" }, Label { name: "B", key: "2" }] }
+    let cell = "\"a, \"\"b\"\"\nc\""
+    assert to_csv(p, all) == "id,text,file,flagged,label,suggested\n1,${cell},,false,A,true\n2,${cell},,false,A,false\n2,${cell},,false,B,true\n3,${cell},,false,,\n"
+    let lines = to_jsonl(all)
+    assert lines.contains("\"changed\":false}\n{\"id\":\"2\"") && lines.contains("\"changed\":true}\n{\"id\":\"3\"")
+    assert lines.ends_with("\"flagged\":false,\"annotations\":[]}\n")
+}
+
+priv fn spot(x: f64) -> Option<Place> { .Some(Place { value: x }) }
+
+test "export to COCO" {
+    let a = Annotation { kind: "box", label: "B", x: spot(10.0), y: spot(20.5), width: spot(30.0), height: spot(4.0) }
+    let gone = Annotation { kind: "box", label: "Old", x: spot(0.0), y: spot(0.0), width: spot(1.0), height: spot(1.0) }
+    let all: Vec<Loaded> = [
+        Loaded { item: Item { id: "1", image: "1.png" } },
+        Loaded { item: Item { id: "2", image: "2.png" }, state: ItemState { status: .Done, annotations: [a, gone] } },
+    ]
+    let p = Project { name: "t", task: .Boxes, labels: [Label { name: "A", key: "1" }, Label { name: "B", key: "2" }] }
+    let json = to_coco(p, all, [.None, .Some(Size { width: 64u64, height: 48u64 })])
+    assert json.contains("\"images\":[{\"id\":2,\"file_name\":\"2.png\",\"width\":64,\"height\":48}]")
+    assert json.contains("{\"id\":1,\"image_id\":2,\"category_id\":2,\"bbox\":[10,20.5,30,4],\"area\":120,\"segmentation\":[],\"iscrowd\":0}")
+    assert json.contains("{\"id\":3,\"name\":\"Old\",\"supercategory\":\"\"}")
+}
+
+test "export formats go by the file name" {
+    assert format_of("a/b.JSONL") == .Some(.Jsonl) && format_of("b.csv") == .Some(.Csv) && format_of("b.json") == .Some(.Coco)
+    assert format_of("b.txt") is .None
+}

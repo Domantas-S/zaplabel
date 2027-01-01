@@ -12,8 +12,8 @@ Update this file whenever a decision changes, so new sessions start with the rig
 - [x] 3. Classification (text and image)
 - [x] 4. Text spans
 - [x] 5. Image regions (boxes; polygons and keypoints are postponed)
-- [x] 6. Audio and video segments (playback speed is waiting for an answer)
-- [ ] 7. Export and model suggestions
+- [x] 6. Audio and video segments (without playback speed)
+- [x] 7. Export and model suggestions
 - [ ] 8. Release
 
 Pinned versions: Blood `0.0.29`, `blood-web` commit `cbeb26ddccb50a23d7de113132fde259622b6a6a`. Move both together, because each `blood-web` commit is tied to one Blood version.
@@ -42,7 +42,7 @@ workspace.blood        members, version pin, access grants
 core/                  data types, label state, undo, offsets (pure, no UI or I/O)
 ui/                    labelling screen, using blood-web
 wasm/                  browser entry point
-server/                HTTP, files, labels.jsonl, import, export
+server/                HTTP, files, labels.jsonl, export
 dev/                   dev server with hot reload
 e2e/                   browser tests, driving Chromium from Blood
 public/                CSS, fonts, and the one JavaScript file, for video control
@@ -67,7 +67,7 @@ blood build zap.dev.main -o target/zaplabel-dev --dev && ./target/zaplabel-dev
 Browser tests, each with its own server and dataset copy:
 
 ```sh
-fixtures/make-pictures.sh target/pictures                # once; for pictures, missing and boxes
+fixtures/make-pictures.sh target/pictures                # once; for pictures, missing, boxes and suggest-boxes
 fixtures/make-pictures.sh target/photos 4000:3000        # once; for photos
 fixtures/make-clips.sh target/clips                      # once; for clips
 fixtures/make-clips.sh target/clips-whole classify       # once; for whole
@@ -75,7 +75,7 @@ blood build zap.e2e.main -o target/zaplabel-e2e
 target/zaplabel-e2e --test keys --chrome PATH_TO_CHROMIUM
 ```
 
-Tests: `keys`, `offline`, `closed`, `missing`, `spans`, `boxes`, `whole`, `clips`, `text`, `pictures`, `photos`. The last four measure time, so run them one at a time with nothing else running. Build the app first. Screenshots go to `target/e2e/`.
+Tests: `keys`, `offline`, `closed`, `missing`, `spans`, `boxes`, `whole`, `suggest`, `suggest-boxes`, `clips`, `text`, `pictures`, `photos`. The last four measure time, so run them one at a time with nothing else running. Build the app first. Screenshots go to `target/e2e/`.
 
 Needs `wasm-ld` on the PATH (Ubuntu: `lld-18`, linked as `wasm-ld`). In a Codespace, Blood may refuse `/tmp/blood-locks-<uid>` because of an inherited ACL. Fix: `sudo apt-get install acl && setfacl -b -k /tmp/blood-locks-$(id -u)`.
 
@@ -104,6 +104,7 @@ A project config lists the primitives in use, their labels, and the hotkey for e
 - `task` is `classify` (the default) for labels on the whole item, `spans` for marks in a text, `boxes` for boxes on pictures, or `segments` for stretches of a sound or video.
 - `transcribe: true` adds a text field for what is said: for each segment, or for the whole clip with `classify`. With `classify`, `labels` may then be left out.
 - `items` is a JSONL or CSV file with one row per item: `id`, and `text`, `image`, `audio` or `video` (the last three are paths inside the folder). Without `items`, every image, sound, video and `.txt` file in the folder is an item, and its path is its ID.
+- `suggestions` is a JSONL file with what a model proposes, see below.
 - Every item needs a stable ID that does not depend on its position.
 - Label keys are `1` to `9` unless given. `keys` changes the hotkeys for actions. Two uses of one key are refused.
 
@@ -131,6 +132,14 @@ A segment, and the words typed for a whole clip. `text` on a segment is there on
 {"kind":"segment","label":"Speaker B","start":10.4,"end":18.9,"text":"We moved here in the spring"}
 {"kind":"text","text":"We moved here in the spring"}
 ```
+
+**Suggestions:** one line per item, with the same annotations as in `labels.jsonl`. `model` is optional, and so is the `quote` of a span:
+
+```json
+{"item_id":"doc-42","model":"topic-model-2","annotations":[{"kind":"choice","label":"Billing"}]}
+```
+
+Every event of an item that started from a suggestion has it under `suggested`, as `{"model":…,"annotations":[…]}`. So `labels.jsonl` alone says what was suggested and what the person made of it.
 
 Rules:
 
@@ -360,6 +369,25 @@ Not tested: Firefox, Safari, touch, long or very large files, and how far the so
 ### 7. Export and model suggestions
 
 Export to JSONL, CSV and COCO (boxes, polygons and keypoints). Import model suggestions and accept them with `Enter`, keeping a record of what was suggested and what the human changed.
+
+**Result:** done. Both directions were tested in the browser and on the command line, and Python read the exports back.
+
+Suggestions:
+
+- An item nobody has labelled opens with its suggestion filled in. `Enter` accepts it, and any other key changes it as usual. The label panel says where the labels came from, and a suggested label has a dashed outline. This was not part of the approved design.
+- With one label per item, the key of the suggested label agrees with it instead of taking it off.
+- What a person did always wins. A new suggestions file only changes items that are still untouched.
+- A suggestion that does not fit is refused at startup, with its line number: an unknown label, a place outside the text, or a quote that does not match. Suggestions for items outside the dataset are ignored and counted.
+- Scores are ignored, so items are not sorted by how sure the model was.
+
+Export, with `zaplabel --data FOLDER --export FILE`:
+
+- The name decides the format: `.jsonl`, `.csv`, or `.json` for COCO, which is for boxes only.
+- It holds finished items only. Skipped and unfinished ones are counted in the message, together with how many suggestions were accepted or changed.
+- It never overwrites a file, so it cannot damage `labels.jsonl`. It can run while the app is open.
+- JSONL has one line per item, with the suggestion and whether it was `changed`. CSV has one row per mark, and one without a label for a finished item that has none.
+- COCO leaves out flags and suggestions. It has no polygons or keypoints, as those are postponed. Picture sizes come from the files, for PNG and JPEG only; other kinds are listed without a size.
+- There is no export button in the app.
 
 ### 8. Release
 
