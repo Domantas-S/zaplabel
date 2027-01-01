@@ -446,6 +446,10 @@ A website for Vercel, made of plain files. The first page asks for the visitor's
 
 **Checked on the live site:** the security headers, range requests (for jumping to a place in the video), and `app.wasm` sent compressed (280 KB). The `site`, `own` and `own-media` browser tests pass there, in Chromium only.
 
+## Open problems
+
+- On 1 January 2027, the `clips` test failed once on GitHub ("the segment did not repeat"). The screenshot shows a jump back to 3.00 s that did not finish within three seconds: the picture was still from about 10 s. The cause is unknown. The same commit passed in another run, and 17 more runs in the codespace passed. If it happens again, look at the range requests for `film.webm` first.
+
 ## Not in v1
 
 Accounts, multiple annotators, agreement scores, and a server that stores data for others. If a team needs it later, run it behind Caddy, which handles HTTPS and login.
