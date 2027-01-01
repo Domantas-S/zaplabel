@@ -1,4 +1,4 @@
-// Zaplabel workspace. Move the toolchain and every blood-web commit together (see PLAN.md).
+// Zaplabel workspace. Move the toolchain and every blood-web commit together.
 Workspace {
     toolchain: "0.0.29"
     members: ["core", "ui", "wasm", "server", "dev", "e2e"]

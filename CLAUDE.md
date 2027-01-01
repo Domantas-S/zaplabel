@@ -2,7 +2,7 @@
 
 A fast, keyboard-driven tool for labelling text, images, audio and video. Everything is written in Blood. The UI uses `blood-web` and runs in the browser as WebAssembly.
 
-Read `PLAN.md` before starting work. It holds the decisions, data format and current step. Tick off steps and update it when a decision changes.
+Read `README.md` before starting work. It has the folders, the data format, and how to build and test.
 
 ## Blood
 
@@ -18,7 +18,7 @@ Read `PLAN.md` before starting work. It holds the decisions, data format and cur
 
 - Do not write JavaScript or TypeScript, including inline scripts, test scripts and build scripts. Do not add npm, Bun or Vite.
 - CSS is fine. So is the JavaScript runtime that `blood-web` ships, but do not edit it.
-- Two exceptions, approved by the user. Nothing else goes in either file:
+- Two exceptions, approved by the project owner. Nothing else goes in either file:
   - `public/video.js`, a small file for video control (play, pause, seek, read the current time).
   - `public/files.js`, a small file for the website that shows pictures, sounds and videos the visitor picked. It sends nothing to a server.
 - If something seems impossible without JavaScript, stop and ask. Do not add it yourself.
@@ -28,7 +28,7 @@ Read `PLAN.md` before starting work. It holds the decisions, data format and cur
 - It is experimental and changes daily. Trust the source at the pinned commit over articles or memory.
 - Main reference: `examples/fullstack-todo` in the `blood-web` repo.
 - Blood and `blood-web` are pinned together. Never update one alone.
-- It has no API for reading text selection or controlling video. See the risk test in `PLAN.md`.
+- It has no API for reading text selection or controlling video. So every word is its own element, and `public/video.js` controls the player.
 - Keep label logic in `core/`, free of UI and I/O, so it can be tested without a browser.
 
 ## Rules
@@ -43,14 +43,14 @@ Read `PLAN.md` before starting work. It holds the decisions, data format and cur
 
 ## Working style
 
-- Work on one step of `PLAN.md` at a time, then stop and report what works and what does not.
-- Test UI changes in a real browser, using the keyboard. The browser tests are in `e2e/`, written in Blood. `PLAN.md` says how to run them.
+- Work on one thing at a time, then stop and report what works and what does not.
+- Test UI changes in a real browser, using the keyboard. The browser tests are in `e2e/`, written in Blood. `README.md` says how to run them.
 - Measure speed only on key presses that bring up the next item, one test at a time.
 - Commit after each working change.
 
 ## Design
 
-Approved in step 2. Follow the system light or dark setting.
+Approved by the project owner. Follow the system light or dark setting.
 
 **Layout.** Same for every task: progress strip across the top, item in the centre, labels with their keys in a rail on the right (264 px, 1 px left border). The item must not move when a message appears or a status changes. A video fills all the room that its timeline leaves.
 
@@ -76,6 +76,6 @@ Approved in step 2. Follow the system light or dark setting.
 - **Sizes:** 30/1.5 text to classify (23 for longer texts, 16 for very long ones), 23/2.15 text with spans, 20 transcript, 16 labels, 14 everything else, 13 rail headings, 12 small keycaps. Weights 400, 500, 600.
 - **Spacing:** steps of 4 px. 24 px page edge, 16 px rail edge, 8 px between rail rows. Label rows 48 px high, other targets at least 44 px.
 - **Corners:** 10 px buttons and label rows, 6 px keycaps and segments, 4 px pictures, 14 px dialogs.
-- **Suggestions (added in step 7, not in the approved screens):** a line above the labels says where they came from. A label that is suggested but not accepted has a dashed outline.
-- **Website (added in step 9, not in the approved screens):** the first page is for the visitor's own files, with "Try a demo" second, and a list of the files that open below. Both first pages link to the code on GitHub. The demo page has one card per example. Styles are in `site/start.css`. With own files, `E Your data` and `D Download` sit next to `? Keys`. In an example, the status says that labels stay in the tab, and `E Examples` sits next to `? Keys`.
+- **Suggestions (not in the approved screens):** a line above the labels says where they came from. A label that is suggested but not accepted has a dashed outline.
+- **Website (not in the approved screens):** the first page is for the visitor's own files, with "Try a demo" second, and a list of the files that open below. Both first pages link to the code on GitHub. The demo page has one card per example. Styles are in `site/start.css`. With own files, `E Your data` and `D Download` sit next to `? Keys`. In an example, the status says that labels stay in the tab, and `E Examples` sits next to `? Keys`.
 - **Progress strip:** one cell per item. Current is tall ink, done is muted, to do is a low cell, flagged is yellow with an ink edge, unsaved is red.

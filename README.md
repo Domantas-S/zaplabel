@@ -9,7 +9,7 @@ A fast, keyboard-driven tool for labelling text, images, audio and video.
 You can also [run it on your own computer](#run-it-on-your-computer), for larger datasets and labels that are saved as files.
 
 > [!WARNING]
-> Zaplabel is at an early stage, and only Chrome and Chromium have been tested. Polygons and playback speed are not built yet. [PLAN.md](PLAN.md) shows what comes next.
+> Zaplabel is at an early stage, and only Chrome and Chromium have been tested. Polygons and playback speed are not built yet. Sometimes a jump in a video does not finish and it will not play, for a reason we have not found yet.
 
 ## What it does
 
@@ -184,7 +184,17 @@ blood lint
 blood test
 ```
 
-See [PLAN.md](PLAN.md) for the design decisions, hot reload and the browser tests.
+The browser tests are written in Blood too. They need `ffmpeg` for the sample files, and Chrome or Chromium:
+
+```sh
+fixtures/make-pictures.sh target/pictures
+fixtures/make-clips.sh target/clips
+fixtures/make-clips.sh target/clips-whole classify
+scripts/build.sh e2e && scripts/site.sh
+target/zaplabel-e2e --test keys --chrome PATH_TO_CHROME
+```
+
+[test.yml](.github/workflows/test.yml) has the names of the other tests. Screenshots go to `target/e2e/`.
 
 ## Put the website on Vercel
 
