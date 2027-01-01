@@ -104,6 +104,8 @@ fn test_own(mut t: Tab, s: Server, profile: str, shots: str)
     other.key("Enter")?
     other.wait("4 / 4")?
     other.wait("All saved")?
+    // A tab in the background is hardly painted, so screenshots of it can take longer than the limit.
+    let _ = t.call("Page.bringToFront", "{}")?
     t.key("3")?
     t.key("Enter")?
     t.wait("3 / 4")?
@@ -147,7 +149,7 @@ fn test_own(mut t: Tab, s: Server, profile: str, shots: str)
     start_over(mut t, s)?
 
     // A dataset made for the program, with its settings.
-    t.pick("#pick", ["${s.data}/../../../../site/suggestions/zaplabel.json", "${s.data}/../../../../site/suggestions/items.jsonl", "${s.data}/../../../../site/suggestions/suggestions.jsonl"])?
+    t.pick("#pick", ["site/suggestions/zaplabel.json", "site/suggestions/items.jsonl", "site/suggestions/suggestions.jsonl"])?
     t.wait("8 texts")?
     t.ctrl("Enter")?
     t.wait("Suggested by topic-model-2")?
