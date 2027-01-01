@@ -401,7 +401,7 @@ One command, `zaplabel serve ./data`. GitHub Actions runs the tests and publishe
 - A download is a folder, not a single file, because Blood cannot put files inside a program.
 - Linux needs glibc 2.34, because it is built on Ubuntu 24.04. `BLOOD_CPU=generic` makes it run on older processors too.
 - `test.yml` runs on every push: check, lint, unit tests and ten browser tests. The speed tests are left out, because shared machines are too uneven.
-- `release.yml` builds and packs on Linux and macOS, unpacks the download elsewhere, and runs four browser tests on it. It runs when the packaging changes and for version tags.
+- `release.yml` builds and packs on Linux and macOS, unpacks the download elsewhere, and runs four browser tests on it. It runs when the packaging or the browser tests change, and for version tags.
 - The macOS program is not signed, so macOS blocks it until the user allows it.
 
 **To publish:** set `version` in `server/main.blood`, merge, then push a tag such as `v0.1.0`. This makes a draft release. Look at it on GitHub, then publish it there.
