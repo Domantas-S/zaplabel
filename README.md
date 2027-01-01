@@ -156,17 +156,9 @@ blood test
 
 See [PLAN.md](PLAN.md) for the design decisions, hot reload and the browser tests.
 
-## Put the website on Netlify
+## Put the website on Vercel
 
-Netlify's own machines cannot build Blood, so build the site yourself and upload it. You need `curl`, `jq`, `zip` and a [personal access token](https://app.netlify.com/user/applications#personal-access-tokens). Pick a free name, which becomes `https://NAME.netlify.app`:
-
-```sh
-read -rs NETLIFY_AUTH_TOKEN && export NETLIFY_AUTH_TOKEN   # paste the token, then press Enter
-scripts/build.sh && scripts/site.sh
-scripts/deploy.sh NAME --new
-```
-
-Leave out `--new` when you update the site later. At the end, the script checks that the live site sends what the app needs. Don't link the repository to Netlify: its build stops on purpose.
+In Vercel, choose **Add New > Project**, import this repository and press **Deploy**. Leave the settings alone: they are in [vercel.json](vercel.json). The first build takes a few minutes, because it installs Blood and Clang first. After that, every push to `main` updates the site, and other branches get a preview address.
 
 ## Fonts
 

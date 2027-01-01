@@ -62,14 +62,6 @@ priv fn write_example(x: Example, from: str, to: str, version: str) needs { std.
     put("${to}/demo/${x.folder}/index.html", zap.server.document(start, false, "/demo/${x.folder}", false, version))?
 }
 
-/// Security and caching, in the format of Netlify and Cloudflare Pages.
-priv fn headers() -> str {
-    let out = "/*\n  Content-Security-Policy: ${policy()}\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n"
-    // Only these names change with their contents.
-    for a in web.runtime.all() { out.push("/assets/${a.hashed_name}\n  Cache-Control: public, max-age=31536000, immutable\n") }
-    out
-}
-
 /// Changes when the app, a script or a style does. Hosts and browsers may keep files for a while, and a new page
 /// with an old app does not work.
 priv fn version_of(files: zap.server.Config, from: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -84,6 +76,10 @@ priv fn version_of(files: zap.server.Config, from: str) -> str needs { std.sys.F
 priv fn build(from: str, to: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, zap.core.Problem } {
     // Never mixes with an older site, and never deletes a folder that may hold something else.
     if std.sys.Fs.exists(to)? { fail zap.core.Problem { text: "${to} already exists" } }
+    // Vercel sends the policy, so it needs a copy of it.
+    if !std.text.from_utf8_lossy(std.sys.Fs.read("vercel.json")?).contains("\"${policy()}\"") {
+        fail zap.core.Problem { text: "the Content-Security-Policy in vercel.json is not \"${policy()}\"" }
+    }
     let files = zap.server.find_files(false)?
     let version = version_of(files, from)?
     for x in EXAMPLES { write_example(x, from, to, version)? }
@@ -109,7 +105,6 @@ priv fn build(from: str, to: str) needs { std.sys.Fs, std.sys.Process } fails { 
     let none = zap.core.Start { project: zap.core.Project { name: "" }, dataset: "", marks: "", items: [] }
     put("${to}/index.html", zap.server.document(none, false, "", true, version))?
     put("${to}/404.html", missing_page(version))?
-    put("${to}/_headers", std.bytes.of_str(headers()))?
 }
 
 pub service Folder { fn path() -> str }

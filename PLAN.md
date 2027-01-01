@@ -413,7 +413,7 @@ One command, `zaplabel serve ./data`. GitHub Actions runs the tests and publishe
 
 ### 9. Website
 
-A website for Netlify, made of plain files. The first page asks for the visitor's own files. "Try a demo" leads to six examples, for people with no data at hand. It is in this repository because it is the normal app with a setting changed.
+A website for Vercel, made of plain files. The first page asks for the visitor's own files. "Try a demo" leads to six examples, for people with no data at hand. It is in this repository because it is the normal app with a setting changed.
 
 **Result:** built and tested locally, not deployed yet.
 
@@ -435,15 +435,16 @@ A website for Netlify, made of plain files. The first page asks for the visitor'
 - A plain file cannot work out a waveform for the part on screen. Each WAV has a `.wav.json` with 200 bars per second, and the app picks from those.
 - File names in `site/` may only use a-z, 0-9, `-` and `.`. An example can have at most 50 items.
 - `site/SOURCES.md` lists where the photos, sounds and video come from. All are CC0 or public domain.
-- `_headers` carries the content security policy, in the format Netlify reads.
-- The examples are under `/demo/`, such as `/demo/messages/`. They used to be at `/messages/`, where browsers that had opened the first demo kept showing the old page. Web hosts must tell browsers to check pages again each time, as Netlify does and `zaplabel-site serve` does now.
+- `vercel.json` carries the content security policy. `zaplabel-site build` stops if it differs from the one in the code.
+- The examples are under `/demo/`, such as `/demo/messages/`. They used to be at `/messages/`, where browsers that had opened the first demo kept showing the old page. Web hosts must tell browsers to check pages again each time, as Vercel does and `zaplabel-site serve` does now.
 - The app, scripts and styles have `?v=` and a hash of their contents behind their addresses. Without it, a browser that kept the older app showed "All 0 items are done" on the new first page.
 
 **Deploying**
 
-- `scripts/deploy.sh NAME [--new]` uploads `target/site` as a ZIP through Netlify's API, so the Netlify CLI and npm are not needed. The steps are in `README.md`.
-- Netlify's list of build software has no Clang or `lld`, so it cannot build the site. `netlify.toml` stops the build if someone links the repository, because publishing it as it is would show the source code.
-- The script has only been tried against a local stand-in for Netlify. After each upload it checks the live site for the security headers, a compressed `app.wasm`, and range requests, which jumping to a place in a video needs.
+- Vercel builds the site from GitHub. `vercel.json` holds the settings, and `scripts/vercel.sh` installs Clang 20, `lld` and the pinned Blood, then builds.
+- Both commands work in a container of Amazon Linux 2023, the system Vercel's build machines are based on. They have not run on Vercel yet.
+
+**Still to check on the live site:** the security headers, jumping to a place in the video (needs range requests), and whether `app.wasm` is sent compressed.
 
 ## Not in v1
 

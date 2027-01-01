@@ -1,5 +1,0 @@
-# Netlify's machines cannot build Blood, so the site is built elsewhere and uploaded by scripts/deploy.sh.
-# If this repository gets linked to Netlify, stop with a clear message instead of publishing the source code.
-[build]
-  command = "echo 'Deploy with scripts/deploy.sh. See README.md.' && exit 1"
-  publish = "target/site"
