@@ -4,7 +4,7 @@ namespace zap.e2e
 priv fn open_example(mut t: Tab, s: Server, name: str)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
 {
-    t.go("http://127.0.0.1:${s.port}/${name}/")?
+    t.go("http://127.0.0.1:${s.port}/demo/${name}/")?
     t.wait("your labels stay in this tab")?
 }
 
@@ -21,7 +21,19 @@ fn test_site(mut t: Tab, s: Server, shots: str)
     t.shot("${shots}/demo.png")?
     t.shot("${shots}/demo-dark.png", "dark")?
 
-    open_example(mut t, s, "messages")?
+    // By its link, as a visitor would.
+    let card = t.place(".example")?
+    t.click((card[0] + card[2] / 2.0).to_u64(), (card[1] + card[3] / 2.0).to_u64())?
+    t.wait("your labels stay in this tab")?
+    t.wait("Customer messages")?
+    std.time.sleep(std.time.millis(250))
+    // No label is an answer, and J goes back.
+    t.key("Enter")?
+    t.wait("2 / 12")?
+    t.key("j")?
+    t.wait("1 / 12")?
+    t.wait("Confirmed with no label")?
+    t.key("z")?
     t.key("1")?
     t.key("Enter")?
     t.wait("2 / 12")?

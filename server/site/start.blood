@@ -59,11 +59,11 @@ priv fn draw_preview(mut v: web.View<()>, folder: str, wave: [u64]) {
                 v.span(class: "band plum plum-0") { v => v.text("2021") }
             },
             "street" => {
-                v.el("img") { v => v.attr("src", "/street/1-tram-kassel.jpg"); v.attr("alt", "") }
+                v.el("img") { v => v.attr("src", "/demo/street/1-tram-kassel.jpg"); v.attr("alt", "") }
                 v.span(class: "frame") { v => v.span { v => v.text("Bus or tram") } }
             },
             "film" => {
-                v.el("img") { v => v.attr("src", "/street/2-motorway.jpg"); v.attr("alt", "") }
+                v.el("img") { v => v.attr("src", "/demo/street/2-motorway.jpg"); v.attr("alt", "") }
                 v.span(class: "moment") { v => v.text("Bus") }
                 v.span(class: "line") { _v => }
             },
@@ -92,7 +92,7 @@ pub fn start_page(wave: [u64], version: str) -> Vec<u8> {
         v.ul(class: "examples") { v =>
             for x in EXAMPLES {
                 v.li { v =>
-                    v.link("/${x.folder}/", class: "example") { v =>
+                    v.link("/demo/${x.folder}/", class: "example") { v =>
                         draw_preview(mut v, x.folder, wave)
                         v.h2 { v => v.text(x.title) }
                         v.p { v => v.text(x.text) }

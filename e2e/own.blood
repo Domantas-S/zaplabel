@@ -204,7 +204,7 @@ fn test_own_media(mut t: Tab, s: Server, shots: str)
 {
     t.wait("Drop your files here")?
     t.wait_gone("disabled")?
-    t.pick("#pick", ["${s.data}/street/1-tram-kassel.jpg", "${s.data}/street/3-cyclists.jpg"])?
+    t.pick("#pick", ["${s.data}/demo/street/1-tram-kassel.jpg", "${s.data}/demo/street/3-cyclists.jpg"])?
     t.wait("2 pictures")?
     second_task(mut t)?
     t.wait("For example: Car")?
@@ -236,7 +236,7 @@ fn test_own_media(mut t: Tab, s: Server, shots: str)
     expect(coco.contains("3-cyclists.jpg") && coco.contains("\"bbox\""), "the COCO file is wrong: ${coco}")?
     start_over(mut t, s)?
 
-    t.pick("#pick", ["${s.data}/recording/1-apollo-13.wav"])?
+    t.pick("#pick", ["${s.data}/demo/recording/1-apollo-13.wav"])?
     t.wait("1 sound")?
     second_task(mut t)?
     t.wait("For example: Speaker A")?
@@ -256,7 +256,7 @@ fn test_own_media(mut t: Tab, s: Server, shots: str)
     t.wait("viewBox=\"0 0 480 120\"")?
     start_over(mut t, s)?
 
-    t.pick("#pick", ["${s.data}/film/motorway.mp4"])?
+    t.pick("#pick", ["${s.data}/demo/film/motorway.mp4"])?
     t.wait("1 video")?
     second_task(mut t)?
     t.wait("For example: Speaker A")?

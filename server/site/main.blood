@@ -54,12 +54,12 @@ priv fn write_example(x: Example, from: str, to: str, version: str) needs { std.
         let file = if i.image.is_empty() { i.clip.clone() } else { i.image.clone() }
         if file.is_empty() { continue }
         if !is_plain(file) { fail zap.core.Problem { text: "${x.folder}/${file}: use only a-z, 0-9, - and . in file names" } }
-        let (source, target) = (std.path.join(data.dir, file), "${to}/${x.folder}/${file}")
+        let (source, target) = (std.path.join(data.dir, file), "${to}/demo/${x.folder}/${file}")
         copy(source, target)?
         if file.ends_with(".wav") { put("${target}.json", std.bytes.of_str(std.json.encode(zap.core.fine_bars(std.sys.Fs.read(source)?))))? }
     }
     let start = zap.server.first_page(zap.server.Stored { data: move data, log: zap.core.Log {}, path: "" })
-    put("${to}/${x.folder}/index.html", zap.server.document(start, false, "/${x.folder}", false, version))?
+    put("${to}/demo/${x.folder}/index.html", zap.server.document(start, false, "/demo/${x.folder}", false, version))?
 }
 
 /// Security and caching, in the format of Netlify and Cloudflare Pages.
