@@ -15,7 +15,7 @@ Update this file whenever a decision changes, so new sessions start with the rig
 - [x] 6. Audio and video segments (without playback speed)
 - [x] 7. Export and model suggestions
 - [ ] 8. Release
-- [ ] 9. Website: your own files, and a demo (built, not deployed)
+- [x] 9. Website: your own files, and a demo
 
 Pinned versions: Blood `0.0.29`, `blood-web` commit `cbeb26ddccb50a23d7de113132fde259622b6a6a`. Move both together, because each `blood-web` commit is tied to one Blood version.
 
@@ -415,7 +415,7 @@ One command, `zaplabel serve ./data`. GitHub Actions runs the tests and publishe
 
 A website for Vercel, made of plain files. The first page asks for the visitor's own files. "Try a demo" leads to six examples, for people with no data at hand. It is in this repository because it is the normal app with a setting changed.
 
-**Result:** built and tested locally, not deployed yet.
+**Result:** online at <https://zaplabel.vercel.app> since 1 January 2027.
 
 - `scripts/site.sh` writes it to `target/site`. `zaplabel-site serve` shows it the way a web host would.
 
@@ -442,9 +442,9 @@ A website for Vercel, made of plain files. The first page asks for the visitor's
 **Deploying**
 
 - Vercel builds the site from GitHub. `vercel.json` holds the settings, and `scripts/vercel.sh` installs Clang 20, `lld` and the pinned Blood, then builds.
-- Both commands work in a container of Amazon Linux 2023, the system Vercel's build machines are based on. They have not run on Vercel yet.
+- Both commands work in a container of Amazon Linux 2023, the system Vercel's build machines are based on, which is a way to try changes to them.
 
-**Still to check on the live site:** the security headers, jumping to a place in the video (needs range requests), and whether `app.wasm` is sent compressed.
+**Checked on the live site:** the security headers, range requests (for jumping to a place in the video), and `app.wasm` sent compressed (280 KB). The `site`, `own` and `own-media` browser tests pass there, in Chromium only.
 
 ## Not in v1
 

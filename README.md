@@ -128,7 +128,7 @@ scripts/build.sh
 
 Zaplabel is written in Blood, including the browser UI, which compiles to WebAssembly. There are two small exceptions: `public/video.js` plays, pauses and seeks, and `public/files.js` shows files that you pick on the website.
 
-The website lets people label their own files without installing anything, and has a demo. Files and labels stay in the browser. It is a folder of plain files. To build and try it:
+The website, <https://zaplabel.vercel.app>, lets people label their own files without installing anything, and has a demo. Files and labels stay in the browser. It is a folder of plain files. To build and try it:
 
 ```sh
 scripts/build.sh && scripts/site.sh
