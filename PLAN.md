@@ -415,7 +415,7 @@ One command, `zaplabel serve ./data`. GitHub Actions runs the tests and publishe
 
 A website for Netlify, made of plain files. The first page asks for the visitor's own files. "Try a demo" leads to six examples, for people with no data at hand. It is in this repository because it is the normal app with a setting changed.
 
-**Result:** built and tested locally, not deployed.
+**Result:** built and tested locally, not deployed yet.
 
 - `scripts/site.sh` writes it to `target/site`. `zaplabel-site serve` shows it the way a web host would.
 
@@ -439,7 +439,11 @@ A website for Netlify, made of plain files. The first page asks for the visitor'
 - The examples are under `/demo/`, such as `/demo/messages/`. They used to be at `/messages/`, where browsers that had opened the first demo kept showing the old page. Web hosts must tell browsers to check pages again each time, as Netlify does and `zaplabel-site serve` does now.
 - The app, scripts and styles have `?v=` and a hash of their contents behind their addresses. Without it, a browser that kept the older app showed "All 0 items are done" on the new first page.
 
-**Still to check on the host:** jumping to a place in the video (needs range requests), and whether `app.wasm` is sent compressed.
+**Deploying**
+
+- `scripts/deploy.sh NAME [--new]` uploads `target/site` as a ZIP through Netlify's API, so the Netlify CLI and npm are not needed. The steps are in `README.md`.
+- Netlify's list of build software has no Clang or `lld`, so it cannot build the site. `netlify.toml` stops the build if someone links the repository, because publishing it as it is would show the source code.
+- The script has only been tried against a local stand-in for Netlify. After each upload it checks the live site for the security headers, a compressed `app.wasm`, and range requests, which jumping to a place in a video needs.
 
 ## Not in v1
 

@@ -23,7 +23,7 @@ It is for one person working locally, with no accounts.
 
 Zaplabel runs on Linux (x86-64, with glibc 2.34 or newer, such as Ubuntu 22.04) and on macOS 15 or newer with Apple silicon. You also need a browser. Only Chrome and Chromium have been tested.
 
-Download the file for your system from [Releases](https://github.com/Domantas-S/zaplabel/releases), unpack it, and open the sample messages:
+There is no release yet, so for now [build it yourself](#development). Once there is one, download the file for your system from [Releases](https://github.com/Domantas-S/zaplabel/releases), unpack it, and open the sample messages:
 
 ```sh
 tar -xzf zaplabel-*.tar.gz
@@ -32,8 +32,6 @@ cd zaplabel-*/
 ```
 
 On a Mac, the system blocks programs from unknown makers. If you trust this one, run `xattr -dr com.apple.quarantine .` in the folder first. Keep the files in the folder together.
-
-To build it yourself, see [Development](#development).
 
 Go to <http://127.0.0.1:8545>. Press a number to choose a label, and `Enter` to confirm and go on. Confirming without a label is fine too. `J` and `K` go back and ahead without confirming. `?` shows every key.
 
@@ -157,5 +155,19 @@ blood test
 ```
 
 See [PLAN.md](PLAN.md) for the design decisions, hot reload and the browser tests.
+
+## Put the website on Netlify
+
+Netlify's own machines cannot build Blood, so build the site yourself and upload it. You need `curl`, `jq`, `zip` and a [personal access token](https://app.netlify.com/user/applications#personal-access-tokens). Pick a free name, which becomes `https://NAME.netlify.app`:
+
+```sh
+read -rs NETLIFY_AUTH_TOKEN && export NETLIFY_AUTH_TOKEN   # paste the token, then press Enter
+scripts/build.sh && scripts/site.sh
+scripts/deploy.sh NAME --new
+```
+
+Leave out `--new` when you update the site later. At the end, the script checks that the live site sends what the app needs. Don't link the repository to Netlify: its build stops on purpose.
+
+## Fonts
 
 The IBM Plex fonts in `public/fonts/` are under the [SIL Open Font License](public/fonts/LICENSE.txt).
