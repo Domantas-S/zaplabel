@@ -1,0 +1,58 @@
+name: test
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BLOOD_TOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install Blood, lld and ffmpeg
+        run: |
+          scripts/install-blood.sh "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang lld ffmpeg
+      - name: Check, lint and unit tests
+        run: |
+          blood check
+          blood lint
+          blood test
+      - name: Build
+        run: scripts/build.sh e2e
+      - name: Make test pictures and clips
+        run: |
+          fixtures/make-pictures.sh target/pictures
+          fixtures/make-clips.sh target/clips
+          fixtures/make-clips.sh target/clips-whole classify
+      # The speed tests are left out: shared machines are too uneven for a 50 ms limit.
+      - name: Browser tests
+        run: |
+          failed=0
+          for t in keys offline closed missing spans boxes suggest suggest-boxes whole clips; do
+            target/zaplabel-e2e --test "$t" --chrome "$(command -v google-chrome)" || failed=1
+          done
+          exit "$failed"
+      - name: Keep screenshots of a failure
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: screenshots
+          path: target/e2e/*.png
+          if-no-files-found: ignore
+          retention-days: 7

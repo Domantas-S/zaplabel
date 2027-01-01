@@ -1,0 +1,43 @@
+/// The server as `web.dev` starts it, with hot reload.
+namespace zap.server.dev
+
+/// `web.dev` passes every flag here, so all of them must parse.
+@derive(cli.Command)
+pub struct Args {
+    @cli.Command(long: "port", help: "Port on 127.0.0.1", default: "8545")
+    pub port: u16
+    @cli.Command(long: "root", help: "Folder holding public/", default: ".")
+    pub root: str
+    @cli.Command(long: "data", help: "Dataset folder", default: "fixtures/messages")
+    pub data: str
+    @cli.Command(long: "wasm", help: "WebAssembly file", default: "target/app.wasm")
+    pub wasm: str
+    @cli.Command(long: "port-file", help: "Write the port to this file", default: "")
+    pub port_file: str
+    @cli.Command(long: "dev", help: "Turn off caching and load the hot-reload client")
+    pub dev: bool
+    @cli.Command(long: "db", help: "Ignored", default: "")
+    pub db: str
+    @cli.Command(long: "release-wasm", help: "Ignored", default: "")
+    pub release_wasm: str
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host } {
+        std.sys.Process.ignore_sigpipe()
+        let a = cli.parse_self<Args>() catch { u => return cli.report(move u) }
+        let config = zap.server.Config { wasm: a.wasm.clone(), public_dir: "${a.root}/public", dev: a.dev }
+        try {
+            let labels = Shared.new_mutex(zap.server.load_labels(zap.server.load_dataset(a.data)?)?)
+            defer labels.release_mutex()
+            provide {
+                zap.server.AppConfig.Live(config), zap.server.Labels.File(labels), zap.server.Site, http.Exchange.FromApp,
+                http.SseHub.Memory(.{}), http.Ticker.None, http.WorkerLane.None, http.PipeLane.None,
+            } { zap.server.listen(a.port, a.port_file)? }
+            0u8
+        } catch {
+            zap.core.Problem { text } => { std.sys.Stdio.eprintln("zaplabel: ${text}"); 1u8 },
+            _ => ?,
+        }
+    }
+}

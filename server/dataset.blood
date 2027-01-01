@@ -69,7 +69,7 @@ pub fn load_dataset(folder: str) -> Dataset needs { std.sys.Fs } fails { zap.cor
         }
         Dataset { project, items, suggestions, dir }
     } catch {
-        zap.core.Problem { text } => fail zap.core.Problem { text },
+        zap.core.Problem { text } => fail zap.core.Problem { text: "${folder}: ${text}" },
         std.sys.IoError { path, .. } => fail zap.core.Problem { text: "cannot read ${path}" },
         std.Malformed { .. } => fail zap.core.Problem { text: "a text file is not UTF-8" },
     }

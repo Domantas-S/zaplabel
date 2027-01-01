@@ -2,15 +2,15 @@
 namespace zap.e2e
 
 /// Runs the export and returns the new file. Fails if the server says it did not work.
-priv fn export_to(root: str, data: str, path: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Failed } {
+priv fn export_to(app: str, data: str, path: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Failed } {
     std.sys.Fs.remove(path) ?? ()
-    let cmd = std.sys.command("${root}/target/zaplabel")
-    for a in ["--data", data.clone(), "--export", path.clone()] { std.sys.arg(mut cmd, a) }
+    let cmd = std.sys.command(app)
+    for a in ["export", data.clone(), path.clone()] { std.sys.arg(mut cmd, a) }
     let _ = std.sys.Process.run(cmd) catch { _ => fail Failed { what: "could not export to ${path}" } }
     std.sys.Fs.read_text(path) catch { _ => fail Failed { what: "no ${path}" } }
 }
 
-fn test_suggest(mut t: Tab, mut s: Server, root: str, shots: str)
+fn test_suggest(mut t: Tab, mut s: Server, app: str, shots: str)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Process, tls.Tls } fails { Failed }
 {
     t.wait("Suggested by topic-model-2")?
@@ -50,7 +50,7 @@ fn test_suggest(mut t: Tab, mut s: Server, root: str, shots: str)
     let config = std.sys.Fs.read_text("${s.data}/zaplabel.json") catch { _ => fail Failed { what: "no config" } }
     std.sys.Fs.write("${s.data}/suggestions.jsonl", std.bytes.of_str("")) catch { _ => fail Failed { what: "could not write" } }
     expect(config.contains("suggestions.jsonl"), "the config has no suggestions")?
-    s.again(root)?
+    s.again(app)?
     t.go("http://127.0.0.1:${s.port}/")?
     t.wait("No suggestion for this item")?
     keys(mut t, "k", 3u64)?
@@ -58,9 +58,9 @@ fn test_suggest(mut t: Tab, mut s: Server, root: str, shots: str)
     t.wait("Changed from what topic-model-2 suggested")?
     t.key("k")?
     t.wait("Accepted as suggested by topic-model-2")?
-    let csv = export_to(root, s.data, "${shots}/suggest.csv")?
+    let csv = export_to(app, s.data, "${shots}/suggest.csv")?
     expect(csv == "id,text,file,flagged,label,suggested\nq-1,You charged me twice for the same order.,,false,Billing,true\nq-2,\"My parcel says delivered, but it is not here.\",,false,Delivery,true\nq-3,The jacket is too small. How do I send it back?,,false,Returns,false\nq-5,Do you have a shop in Ghent?,,false,Account,false\n", "the CSV is ${csv}")?
-    let lines = export_to(root, s.data, "${shots}/suggest.jsonl")?
+    let lines = export_to(app, s.data, "${shots}/suggest.jsonl")?
     expect(lines.lines().len() == 4u64, "the JSONL is ${lines}")?
 }
 
@@ -73,7 +73,7 @@ fn suggest_boxes(data: str) needs { std.sys.Fs } fails { Failed } {
     }
 }
 
-fn test_suggest_boxes(mut t: Tab, s: Server, root: str, shots: str)
+fn test_suggest_boxes(mut t: Tab, s: Server, app: str, shots: str)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Process, tls.Tls } fails { Failed }
 {
     t.wait("2 on this item")?
@@ -92,7 +92,7 @@ fn test_suggest_boxes(mut t: Tab, s: Server, root: str, shots: str)
     t.key("Enter")?
     t.wait("3 / 100")?
     wait_saved(mut t)?
-    let json = export_to(root, s.data, "${shots}/suggest-boxes.json")?
+    let json = export_to(app, s.data, "${shots}/suggest-boxes.json")?
     expect(json.contains("{\"id\":1,\"file_name\":\"pictures/001.jpg\",\"width\":1600,\"height\":1200}"), "no size in ${json}")?
     expect(json.contains("{\"id\":2,\"file_name\":\"pictures/002.jpg\""), "a picture without boxes is missing from ${json}")?
     expect(json.contains("\"bbox\":[84,121,419.5,360]"), "the wrong box in ${json}")?

@@ -42,10 +42,12 @@ workspace.blood        members, version pin, access grants
 core/                  data types, label state, undo, offsets (pure, no UI or I/O)
 ui/                    labelling screen, using blood-web
 wasm/                  browser entry point
-server/                HTTP, files, labels.jsonl, export
+server/                the program: commands, HTTP, files, labels.jsonl, export
 dev/                   dev server with hot reload
 e2e/                   browser tests, driving Chromium from Blood
 public/                CSS, fonts, and the one JavaScript file, for video control
+scripts/               building and packing, also used by GitHub Actions
+.github/workflows/     tests on every push; downloads
 fixtures/              sample datasets, and scripts that make pictures and clips
 CLAUDE.md
 PLAN.md
@@ -56,8 +58,8 @@ This follows `examples/fullstack-todo` in the `blood-web` repo, which is the mai
 ## Build and run
 
 ```sh
-blood build zap.wasm.bw_call -o target/app.wasm --emit cdylib --target wasm32-unknown-unknown --opt z --lto full
-blood build zap.server.main -o target/zaplabel && ./target/zaplabel          # http://127.0.0.1:8545
+scripts/build.sh                                         # add e2e for the browser tests too
+./target/zaplabel serve fixtures/messages                # http://127.0.0.1:8545
 
 # Hot reload for ui/, server/ and public/. Restart it after editing core/.
 curl -fsSL https://raw.githubusercontent.com/anomalyco/blood-web/cbeb26ddccb50a23d7de113132fde259622b6a6a/js/blood-dev.js --create-dirs -o target/js/blood-dev.js
@@ -71,7 +73,7 @@ fixtures/make-pictures.sh target/pictures                # once; for pictures, m
 fixtures/make-pictures.sh target/photos 4000:3000        # once; for photos
 fixtures/make-clips.sh target/clips                      # once; for clips
 fixtures/make-clips.sh target/clips-whole classify       # once; for whole
-blood build zap.e2e.main -o target/zaplabel-e2e
+scripts/build.sh e2e
 target/zaplabel-e2e --test keys --chrome PATH_TO_CHROMIUM
 ```
 
@@ -380,7 +382,7 @@ Suggestions:
 - A suggestion that does not fit is refused at startup, with its line number: an unknown label, a place outside the text, or a quote that does not match. Suggestions for items outside the dataset are ignored and counted.
 - Scores are ignored, so items are not sorted by how sure the model was.
 
-Export, with `zaplabel --data FOLDER --export FILE`:
+Export, with `zaplabel export FOLDER FILE`:
 
 - The name decides the format: `.jsonl`, `.csv`, or `.json` for COCO, which is for boxes only.
 - It holds finished items only. Skipped and unfinished ones are counted in the message, together with how many suggestions were accepted or changed.
@@ -392,6 +394,17 @@ Export, with `zaplabel --data FOLDER --export FILE`:
 ### 8. Release
 
 One command, `zaplabel serve ./data`. GitHub Actions runs the tests and publishes macOS (Apple Silicon) and Linux binaries.
+
+**Result:** built, but nothing is published yet.
+
+- `zaplabel serve FOLDER` and `zaplabel export FOLDER FILE`. The program looks for `app.wasm` and `public/` next to itself, or one folder up in the repository.
+- A download is a folder, not a single file, because Blood cannot put files inside a program.
+- Linux needs glibc 2.34, because it is built on Ubuntu 24.04. `BLOOD_CPU=generic` makes it run on older processors too.
+- `test.yml` runs on every push: check, lint, unit tests and ten browser tests. The speed tests are left out, because shared machines are too uneven.
+- `release.yml` builds and packs on Linux and macOS, unpacks the download elsewhere, and runs four browser tests on it. It runs when the packaging changes and for version tags.
+- The macOS program is not signed, so macOS blocks it until the user allows it.
+
+**To publish:** set `version` in `server/main.blood`, merge, then push a tag such as `v0.1.0`. This makes a draft release. Look at it on GitHub, then publish it there.
 
 ## Not in v1
 

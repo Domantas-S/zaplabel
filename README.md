@@ -21,36 +21,36 @@ It is for one person working locally, with no accounts.
 
 ## Start
 
-You need Linux, or macOS on Apple Silicon (not tested yet), and:
+Zaplabel runs on Linux (x86-64, with glibc 2.34 or newer, such as Ubuntu 22.04) and on macOS 15 or newer with Apple silicon. You also need a browser. Only Chrome and Chromium have been tested.
 
-- [Blood](https://github.com/anomalyco/blood) 0.0.29
-- Clang 16 or newer
-- `wasm-ld`, which is part of LLVM (on Ubuntu, install `lld`)
-
-Build it, then open the sample messages:
+Download the file for your system from [Releases](https://github.com/Domantas-S/zaplabel/releases), unpack it, and open the sample messages:
 
 ```sh
-blood build zap.wasm.bw_call -o target/app.wasm --emit cdylib --target wasm32-unknown-unknown --opt z --lto full
-blood build zap.server.main -o target/zaplabel
-./target/zaplabel --data fixtures/messages
+tar -xzf zaplabel-*.tar.gz
+cd zaplabel-*/
+./zaplabel serve samples/messages
 ```
+
+On a Mac, the system blocks programs from unknown makers. If you trust this one, run `xattr -dr com.apple.quarantine .` in the folder first. Keep the files in the folder together.
+
+To build it yourself, see [Development](#development).
 
 Go to <http://127.0.0.1:8545>. Press a number to choose a label and `Enter` to go on. `?` shows every key.
 
-To try marking text, use `--data fixtures/interviews`. Move with `←` and `→`, hold `Shift` to select more, and press a number to mark it. `C` switches to single characters, for languages without spaces.
+To try marking text, open `samples/interviews`. Move with `←` and `→`, hold `Shift` to select more, and press a number to mark it. `C` switches to single characters, for languages without spaces.
 
-To try boxes, make some sample pictures with `ffmpeg`, then drag to draw and press a number:
+To try boxes, make some sample pictures with `ffmpeg` in the source code folder, then drag to draw and press a number:
 
 ```sh
 fixtures/make-pictures.sh target/boxes 1600:1200 boxes
-./target/zaplabel --data target/boxes
+./target/zaplabel serve target/boxes
 ```
 
 To try sounds and videos, make some samples. `Space` plays, a number starts a segment, and the same number ends it. `T` lets you type what is said, and `Esc` goes back to the hotkeys.
 
 ```sh
 fixtures/make-clips.sh target/clips
-./target/zaplabel --data target/clips
+./target/zaplabel serve target/clips
 ```
 
 Two of these six samples are broken on purpose.
@@ -88,7 +88,7 @@ Each row of an `items` file has an `id`, and a `text`, or the path of an `image`
 {"id": "msg-001", "text": "Where is my parcel?"}
 ```
 
-Then run `./target/zaplabel --data path/to/folder`. Your labels are written to `labels.jsonl` in the same folder. `start` and `end` of a mark count Unicode code points, so in Python `text[start:end]` gives the marked text. Boxes are in pixels of the original image, from its top left corner. Segments are in seconds from the start.
+Then run `./zaplabel serve path/to/folder`. Your labels are written to `labels.jsonl` in the same folder. `start` and `end` of a mark count Unicode code points, so in Python `text[start:end]` gives the marked text. Boxes are in pixels of the original image, from its top left corner. Segments are in seconds from the start.
 
 Your browser plays the files, so it has to know the format. MP4 (H.264), WebM, MP3 and WAV work in Chrome. Only WAV files get a waveform.
 
@@ -100,7 +100,7 @@ Write one line per item, and name the file under `suggestions` in `zaplabel.json
 {"item_id": "msg-001", "model": "topic-model-2", "annotations": [{"kind": "choice", "label": "Delivery"}]}
 ```
 
-Each item opens with its suggestion filled in. Press `Enter` to accept it, or change it first. `labels.jsonl` keeps both the suggestion and your answer. Try it with `--data fixtures/suggestions`.
+Each item opens with its suggestion filled in. Press `Enter` to accept it, or change it first. `labels.jsonl` keeps both the suggestion and your answer. Try it with `samples/suggestions`.
 
 The other kinds look like this. Text positions count code points, boxes are in pixels, and segments are in seconds:
 
@@ -113,12 +113,19 @@ The other kinds look like this. Text positions count code points, boxes are in p
 ## Export
 
 ```sh
-./target/zaplabel --data path/to/folder --export finished.csv
+./zaplabel export path/to/folder finished.csv
 ```
 
 The name decides the format: `.jsonl`, `.csv`, or `.json` for COCO (boxes only). Only finished items are written, and a file that already exists is never replaced.
 
 ## Development
+
+To build it you need [Blood](https://github.com/anomalyco/blood) 0.0.29, Clang 16 or newer, and `wasm-ld`, which is part of LLVM (on Ubuntu, install `lld`).
+
+```sh
+scripts/build.sh
+./target/zaplabel serve fixtures/messages
+```
 
 Zaplabel is written in Blood, including the browser UI, which compiles to WebAssembly. The one exception is `public/video.js`, a small file that plays, pauses and seeks.
 
@@ -130,6 +137,7 @@ Zaplabel is written in Blood, including the browser UI, which compiles to WebAss
 | `server/` | Web server, datasets and saving |
 | `dev/` | Dev server with hot reload |
 | `e2e/` | Browser tests |
+| `scripts/` | Building and packing |
 
 Before committing, run:
 

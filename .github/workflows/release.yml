@@ -1,0 +1,88 @@
+# Builds the downloads. Pushing a tag such as v0.1.0 also puts them in a draft release, which nobody else
+# can see until someone publishes it on GitHub.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["**"]
+    # For branches only: try the packaging when it changes.
+    paths: ["scripts/**", ".github/workflows/release.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            chrome: /usr/bin/google-chrome
+          - os: macos-15
+            chrome: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      BLOOD_TOOLCHAIN: local
+      CHROME: ${{ matrix.chrome }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install Blood and lld
+        run: |
+          scripts/install-blood.sh "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+          if [[ $RUNNER_OS == Linux ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends clang lld
+          else
+            command -v wasm-ld || brew install --quiet lld
+          fi
+      - name: Unit tests
+        run: blood test
+      - name: Build and pack
+        run: scripts/package.sh
+      - name: The tag must match the version
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: test "$TAG" = "v$(target/zaplabel --version | awk '{ print $NF }')"
+      # Unpacked elsewhere, so it cannot use anything from the repository.
+      - name: Test the download itself
+        run: |
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf target/release/*.tar.gz -C "$RUNNER_TEMP/unpacked"
+          blood build zap.e2e.main -o target/zaplabel-e2e
+          for t in keys closed spans suggest; do
+            target/zaplabel-e2e --test "$t" --chrome "$CHROME" --app "$(echo "$RUNNER_TEMP"/unpacked/*/zaplabel)"
+          done
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: zaplabel-${{ runner.os }}
+          path: |
+            target/release/*.tar.gz
+            target/release/*.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          path: files
+          merge-multiple: true
+      - name: Make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" files/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Zaplabel ${TAG#v}" --generate-notes

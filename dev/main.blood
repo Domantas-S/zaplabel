@@ -7,7 +7,7 @@ pub fn main() -> u8 {
             port: 8545u16,
             wasm_entry: "zap.wasm.bw_call",
             wasm_out: "target/app.wasm",
-            server_entry: "zap.server.main",
+            server_entry: "zap.server.dev.main",
             obj_cache: "", // the default is relative, which Blood 0.0.29 refuses
             js_dir: "target/js",
             // `web.dev` picks what to rebuild by looking for "/ui/" and "/server/" in the path, so the
