@@ -12,6 +12,7 @@ fn test_site(mut t: Tab, s: Server, shots: str)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, tls.Tls } fails { Failed }
 {
     // A browser that kept the app from an older site must not use it with a newer page.
+    t.wait("files.js")?
     t.wait("Drop your files here")?
     let first = t.html()?
     for f in ["app.wasm", "app.css", "start.css", "files.js", "video.js"] { expect(first.contains("/assets/${f}?v=") && !first.contains("/assets/${f}\""), "${f} has no version")? }
@@ -65,6 +66,29 @@ fn test_site(mut t: Tab, s: Server, shots: str)
     t.wait("2 / 4")?
     t.wait_gone("Loading the picture")?
     t.shot("${shots}/demo-street-2.png")?
+
+    // To the end and back, faster than the pictures load. They must be measured again after the end screen.
+    for pause in [0i64, 400i64] {
+        t.go("http://127.0.0.1:${s.port}/")?
+        t.wait("Drop your files here")?
+        open_example(mut t, s, "street")?
+        t.wait_gone("Loading the picture")?
+        for _i in 0..4u64 { t.key("x")?; std.time.sleep(std.time.millis(pause)) }
+        t.wait("Go to skipped (4)")?
+        t.wait("stage boxes away")?
+        t.shot("${shots}/demo-street-end.png")?
+        for n in ["4", "3", "2", "1"] {
+            t.key("j")?
+            t.wait("${n} / 4")?
+            std.time.sleep(std.time.millis(pause))
+            t.wait_gone("Loading the picture")?
+        }
+    }
+    t.wait("Drag to draw a box")?
+    t.key("n")?
+    t.key("4")?
+    t.wait("1 on this item")?
+    t.shot("${shots}/demo-street-back.png")?
 
     open_example(mut t, s, "recording")?
     t.wait("0:00.00 / 0:16.5")?

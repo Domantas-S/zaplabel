@@ -126,8 +126,11 @@ fn draw_notice(mut v: web.View<Msg>, title: str, path: str, text: str, bad: bool
 
 priv fn draw_pictures(s: State, mut v: web.View<Msg>) {
     let boxes = draws_boxes(s)
-    v.div(class: "stage") { v =>
+    // The key keeps it the same element when the end screen comes before it. Its size is measured only once.
+    v.div(class: "stage", key: "stage") { v =>
         if boxes { v.class("boxes") }
+        // At the end, or on a text, it stays for the next pictures, but must not cover what is there.
+        if !(s.session.now() is .Some(l) && !l.item.image.is_empty()) { v.class("away") }
         v.div(class: "canvas", id: "stage") { v => draw_canvas(s, mut v) }
         if boxes && visible(s) { draw_caption(s, mut v) }
         let .Some(l) = s.session.now() else { return }

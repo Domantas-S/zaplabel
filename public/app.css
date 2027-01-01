@@ -131,6 +131,7 @@ button:disabled { color: var(--muted); cursor: default; }
 .stage img { position: absolute; top: 50%; left: 50%; translate: -50% -50%; max-width: 100%; max-height: 100%; border-radius: 4px; visibility: hidden; }
 .stage img.now { z-index: 2; visibility: visible; }
 .stage img.soon { visibility: visible; }
+.stage.away, .stage.away img { visibility: hidden; }
 .stage .canvas { position: absolute; inset: 0; }
 .stage .cover { position: absolute; inset: 0; z-index: 1; background: var(--ground); }
 
