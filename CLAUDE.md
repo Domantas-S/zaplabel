@@ -52,7 +52,7 @@ Read `PLAN.md` before starting work. It holds the decisions, data format and cur
 
 Approved in step 2: [Zaplabel labelling screens](https://claude.ai/artifact/6Hgmxi5wZ5fyy5MjN8LESZ) (private to the project owner). Follow the system light or dark setting.
 
-**Layout.** Same for every task: progress strip across the top, item in the centre, labels with their keys in a rail on the right (264 px, 1 px left border). The item must not move when a message appears or a status changes.
+**Layout.** Same for every task: progress strip across the top, item in the centre, labels with their keys in a rail on the right (264 px, 1 px left border). The item must not move when a message appears or a status changes. A video fills all the room that its timeline leaves.
 
 | Colour | Light | Dark | Use |
 |---|---|---|---|

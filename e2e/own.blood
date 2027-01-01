@@ -12,6 +12,8 @@ priv fn come_back(mut t: Tab, s: Server)
     std.time.sleep(std.time.millis(500))
     t.go("http://127.0.0.1:${s.port}/")?
     t.wait("Welcome back")?
+    // Keys pressed within milliseconds of a page load can get lost, before the page has been painted.
+    std.time.sleep(std.time.millis(250))
 }
 
 /// Deletes the project from the first page.
@@ -136,6 +138,7 @@ fn test_own(mut t: Tab, s: Server, profile: str, shots: str)
 
     t.key("e")?
     t.wait("4 of 4 items finished")?
+    std.time.sleep(std.time.millis(250))
     t.key("Backspace")?
     t.wait("This cannot be undone")?
     t.shot("${shots}/own-delete.png")?

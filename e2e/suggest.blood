@@ -55,10 +55,10 @@ fn test_suggest(mut t: Tab, mut s: Server, app: str, shots: str)
     // The server sends the item with the page. Keys only work once the app runs and shows its status.
     t.wait("All saved")?
     t.wait("No suggestion for this item")?
-    keys(mut t, "k", 3u64)?
+    keys(mut t, "j", 3u64)?
     t.wait("3 / 8")?
     t.wait("Changed from what topic-model-2 suggested")?
-    t.key("k")?
+    t.key("j")?
     t.wait("Accepted as suggested by topic-model-2")?
     let csv = export_to(app, s.data, "${shots}/suggest.csv")?
     expect(csv == "id,text,file,flagged,label,suggested\nq-1,You charged me twice for the same order.,,false,Billing,true\nq-2,\"My parcel says delivered, but it is not here.\",,false,Delivery,true\nq-3,The jacket is too small. How do I send it back?,,false,Returns,false\nq-5,Do you have a shop in Ghent?,,false,Account,false\n", "the CSV is ${csv}")?

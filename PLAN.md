@@ -167,7 +167,7 @@ Rules:
 |---|---|
 | `1`-`9` | Apply or arm a label |
 | `Enter` | Accept and go to next |
-| `J` / `K` | Next / previous item |
+| `J` / `K` | Previous / next item |
 | Arrows | Act inside the item: move the word cursor, nudge a box, step through media |
 | `Shift` + arrows | Extend the text selection, resize a box, or step by 0.04 s |
 | `Z` | Undo |

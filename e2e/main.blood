@@ -241,10 +241,10 @@ priv fn test_keys(mut t: Tab, s: Server, shots: str)
     t.wait("3 / 100")?
     t.key("f")?
     t.wait("Unflag")?
-    t.key("j")?
-    t.key("j")?
-    t.wait("5 / 100")?
     t.key("k")?
+    t.key("k")?
+    t.wait("5 / 100")?
+    t.key("j")?
     t.wait("4 / 100")?
     // Undo takes back the flag and goes to its item, then takes back the skip.
     t.key("z")?
@@ -439,7 +439,7 @@ priv fn test_spans(mut t: Tab, s: Server, shots: str)
     // Everything is still there after a reload.
     t.go("http://127.0.0.1:${s.port}/")?
     t.wait("All saved")?
-    keys(mut t, "k", 4u64)?
+    keys(mut t, "j", 4u64)?
     t.wait("4 on this item")?
     // Drag from "Amira" at the end of one line to "Haddad" on the next.
     t.key("c")?
@@ -455,7 +455,7 @@ priv fn test_spans(mut t: Tab, s: Server, shots: str)
     let dragged = spans_of(read_log(s.data)?, "int-01")
     expect(dragged.contains("Person:124-136:Amira Haddad"), "dragging: ${dragged}")?
     // Move past a long text and back, which must draw it again.
-    keys(mut t, "j", 8u64)?
+    keys(mut t, "k", 8u64)?
     t.wait("Halden")?
     keys(mut t, "ArrowRight", 300u64)?
     t.shot("${shots}/spans-long.png")?
@@ -464,9 +464,9 @@ priv fn test_spans(mut t: Tab, s: Server, shots: str)
     keys(mut t, "ArrowRight", 50u64)?
     t.wait("1 character selected")?
     t.key("c")?
-    keys(mut t, "j", 1u64)?
+    keys(mut t, "k", 1u64)?
     t.wait("What next")?
-    t.key("k")?
+    t.key("j")?
     t.wait("Halden")?
 }
 
@@ -597,8 +597,8 @@ priv fn test_boxes(mut t: Tab, s: Server, shots: str)
 
     t.go("http://127.0.0.1:${s.port}/")?
     t.wait("All saved")?
-    t.key("k")?
-    t.key("k")?
+    t.key("j")?
+    t.key("j")?
     t.wait("3 on this item")?
     t.key("Tab")?
     t.wait("Blue chosen")?

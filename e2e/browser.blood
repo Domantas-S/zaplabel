@@ -119,7 +119,9 @@ priv fn wait_until(mut t: Tab, text: str, there: bool) -> bool
 {
     let until = now_ms() + 15_000u64
     while now_ms() < until {
-        if t.html()?.contains(text) == there { return true }
+        let html = t.html()?
+        // Empty while a page loads, which is not the same as the text being gone.
+        if !html.is_empty() && html.contains(text) == there { return true }
         std.time.sleep(std.time.millis(25))
     }
     false

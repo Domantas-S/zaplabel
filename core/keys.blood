@@ -7,8 +7,8 @@ namespace zap.core
 @std.Json(deny_unknown_fields)
 pub struct Keys {
     pub accept: str = "Enter"
-    pub next: str = "j"
-    pub previous: str = "k"
+    pub next: str = "k"
+    pub previous: str = "j"
     pub undo: str = "z"
     pub skip: str = "x"
     pub flag: str = "f"
@@ -51,8 +51,8 @@ pub fn Keys.table(k: Keys, p: Project) -> Vec<Hotkey> {
     let task = p.task
     let t: Vec<Hotkey> = [
         Hotkey { action: .Accept, key: k.accept.clone(), what: "Accept and go to the next item" },
-        Hotkey { action: .Next, key: k.next.clone(), what: "Next item" },
         Hotkey { action: .Previous, key: k.previous.clone(), what: "Previous item" },
+        Hotkey { action: .Next, key: k.next.clone(), what: "Next item" },
         Hotkey { action: .Undo, key: k.undo.clone(), what: "Undo" },
         Hotkey { action: .Skip, key: k.skip.clone(), what: "Skip" },
         Hotkey { action: .Flag, key: k.flag.clone(), what: "Flag for review, or remove the flag" },
