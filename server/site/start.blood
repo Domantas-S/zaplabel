@@ -26,7 +26,10 @@ priv fn page(title: str, version: str, body: (mut web.View<()>) -> ()) -> Vec<u8
         styles: ["/assets/app.css${version}", "/assets/start.css${version}"],
         preload_fonts: ["/assets/${zap.server.FONTS[i]}" for i in 0..3u64],
     }
-    web.page_bytes(head) { v => v.main(class: "start") { v => body(mut v) } }
+    web.page_bytes(head) { v => v.main(class: "start") { v =>
+        v.div(class: "brand") { v => v.strong { v => v.text("Zaplabel") }; v.link(zap.ui.SOURCE) { v => v.text("Code on GitHub") } }
+        body(mut v)
+    } }
 }
 
 priv fn draw_caps(mut v: web.View<()>, keys: str) {

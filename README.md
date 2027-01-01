@@ -1,9 +1,15 @@
 # Zaplabel
 
-A fast, keyboard-driven tool for labelling text, images, audio and video. It runs on your own computer or in your browser, and your data stays there.
+A fast, keyboard-driven tool for labelling text, images, audio and video.
+
+**[Open Zaplabel](https://zaplabel.vercel.app)** to label your own files, or **[try a demo](https://zaplabel.vercel.app/demo/)** with example data. There is nothing to install and no account. Your files and labels stay in your browser.
+
+![Marking names in a text: "Zoë Lindqvist" is marked as a person, and the labels are on the right with their keys](docs/screenshot.png)
+
+You can also [run it on your own computer](#run-it-on-your-computer), for larger datasets and labels that are saved as files.
 
 > [!WARNING]
-> Zaplabel is at an early stage. You can label text, images, audio and video. Polygons and playback speed are not built yet. [PLAN.md](PLAN.md) shows what comes next.
+> Zaplabel is at an early stage, and only Chrome and Chromium have been tested. Polygons and playback speed are not built yet. [PLAN.md](PLAN.md) shows what comes next.
 
 ## What it does
 
@@ -13,15 +19,39 @@ A fast, keyboard-driven tool for labelling text, images, audio and video. It run
 - Mark when something happens in a sound or video, while it plays, and type what is said.
 - Show the next item at once, and save in the background.
 - Start from a model's suggestions, and accept or correct them.
+- Let a second person check the labels, and see what they changed.
 - Export to JSONL, CSV or COCO.
-- Keep every label in `labels.jsonl`, a plain text file that is only ever added to.
 - Pick up where you left off. If saving fails, your labels are kept and sent later.
 
-It is for one person working locally, with no accounts.
+One person labels at a time. There are no accounts and no shared projects.
 
-## Start
+## Files you can open
 
-Zaplabel runs on Linux (x86-64, with glibc 2.34 or newer, such as Ubuntu 22.04) and on macOS 15 or newer with Apple silicon. You also need a browser. Only Chrome and Chromium have been tested.
+| Data | Files |
+|---|---|
+| Texts | CSV or TSV with one text per row and column names in the first row, JSONL, a JSON list of objects, or one `.txt` file per text |
+| Images | JPG, PNG, GIF, WebP, AVIF, BMP |
+| Audio | MP3, WAV, M4A, AAC, OGG, Opus, FLAC |
+| Video | MP4, WebM, M4V, MOV, OGV |
+
+On the website, the columns can have any name, and you choose the one with the texts. Texts must be UTF-8 and can be 12 MB in all. Excel files do not open, so save them as "CSV UTF-8" first.
+
+Your browser plays the sounds and videos, so it has to know the format. MP4 (H.264), WebM, MP3 and WAV work in Chrome. Only WAV files get a waveform.
+
+## Have somebody check the labels
+
+1. On the website, press `D` and download your labels as JSONL. With the program, use [`export`](#export).
+2. Send the file to the other person, along with any images, sounds or videos it is about.
+3. They open it all together on [the website](https://zaplabel.vercel.app). Each item opens with its labels. `Enter` confirms them, or they change them first.
+4. They download the result. In the JSONL file, `annotations` has their labels, `suggested` has yours, and `changed` says whether they differ.
+
+Flags are passed on too. Only finished items are in the file, and CSV files cannot be checked this way.
+
+To check labels with the program instead, put the file in a new folder and name it under both `items` and `suggestions` in [`zaplabel.json`](#label-your-own-data).
+
+## Run it on your computer
+
+Zaplabel runs on Linux (x86-64, with glibc 2.34 or newer, such as Ubuntu 22.04) and on macOS 15 or newer with Apple silicon. You also need a browser.
 
 There is no release yet, so for now [build it yourself](#development). Once there is one, download the file for your system from [Releases](https://github.com/Domantas-S/zaplabel/releases), unpack it, and open the sample messages:
 
@@ -57,6 +87,8 @@ Zaplabel only accepts connections from your own computer. Don't put it on the in
 
 ## Label your own data
 
+This is for the program. The website asks for the labels itself, but can open such a folder too.
+
 Put a `zaplabel.json` in the folder with your files:
 
 ```json
@@ -87,9 +119,7 @@ Each row of an `items` file has an `id`, and a `text`, or the path of an `image`
 {"id": "msg-001", "text": "Where is my parcel?"}
 ```
 
-Then run `./zaplabel serve path/to/folder`. Your labels are written to `labels.jsonl` in the same folder. `start` and `end` of a mark count Unicode code points, so in Python `text[start:end]` gives the marked text. Boxes are in pixels of the original image, from its top left corner. Segments are in seconds from the start.
-
-Your browser plays the files, so it has to know the format. MP4 (H.264), WebM, MP3 and WAV work in Chrome. Only WAV files get a waveform.
+Then run `./zaplabel serve path/to/folder`. Your labels are written to `labels.jsonl` in the same folder, a plain text file that is only ever added to. `start` and `end` of a mark count Unicode code points, so in Python `text[start:end]` gives the marked text. Boxes are in pixels of the original image, from its top left corner. Segments are in seconds from the start.
 
 ## Use a model's suggestions
 
@@ -128,7 +158,7 @@ scripts/build.sh
 
 Zaplabel is written in Blood, including the browser UI, which compiles to WebAssembly. There are two small exceptions: `public/video.js` plays, pauses and seeks, and `public/files.js` shows files that you pick on the website.
 
-The website, <https://zaplabel.vercel.app>, lets people label their own files without installing anything, and has a demo. Files and labels stay in the browser. It is a folder of plain files. To build and try it:
+The website is a folder of plain files. To build and try it:
 
 ```sh
 scripts/build.sh && scripts/site.sh

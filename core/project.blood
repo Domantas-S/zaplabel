@@ -50,6 +50,9 @@ pub struct Project {
 @derive(Eq, Show)
 pub struct Problem { pub text: str }
 
+/// Whether somebody checks labels that were made with Zaplabel. Then one file has both the items and their labels.
+pub fn Project.checks(p: Project) -> bool { !p.suggestions.is_empty() && p.suggestions == p.items }
+
 /// Reads a config, and refuses one that cannot work.
 pub fn Project.parse(json: [u8]) -> Project fails { Problem } {
     let p = std.json.decode_bytes<Project>(json) catch {
@@ -120,7 +123,7 @@ pub fn check_items(items: [Item], task: Task) fails { Problem } {
     }
 }
 
-priv fn text_field(c: std.json.Cursor, key: str) -> str fails { std.json.Bad } {
+fn text_field(c: std.json.Cursor, key: str) -> str fails { std.json.Bad } {
     let .Some(v) = c.get_field(key)? else { return "" }
     match v.kind()? {
         .Str => v.as_str()?,

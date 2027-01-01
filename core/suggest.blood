@@ -2,9 +2,10 @@
 namespace zap.core
 
 /// One line of a suggestions file. It looks like a line of `labels.jsonl`; other fields are ignored.
+/// A line that Zaplabel exported works too. It has an `id` instead, and may be `flagged`.
 @derive(Eq, Show, std.Json)
 priv struct SuggestionLine {
-    item_id: str
+    item_id: str = ""
     model: str = ""
     annotations: Vec<Annotation> = []
 }
@@ -45,6 +46,7 @@ pub fn Log.loaded(log: Log, item: Item, suggestion: Option<Suggested>) -> Loaded
     if fresh && suggestion is .Some(g) {
         l.state.annotations = g.annotations.clone()
         l.suggested = .Some(g.clone())
+        if g.flagged == .Some(true) && !log.states.contains(item.id) { l.state.flagged = true }
     }
     l
 }
@@ -70,6 +72,13 @@ pub fn parse_suggestions(bytes: [u8], project: Project, items: [Item]) -> Sugges
                 fail Problem { text: "line ${line_no} of the suggestions${what}" }
             },
         }
+        let flagged: Option<bool> = .None
+        if s.item_id.is_empty() {
+            let c = std.json.Cursor.new(line)
+            s.item_id = text_field(c, "id") ?? ""
+            if (text_field(c, "flagged") ?? "") == "true" { flagged = .Some(true) }
+            if s.item_id.is_empty() { fail Problem { text: "line ${line_no} of the suggestions has no \"item_id\"" } }
+        }
         let .Some(i) = at_item.get_cloned(s.item_id) else { out.strangers += 1u64; continue }
         if out.by_item.contains(s.item_id) { fail Problem { text: "line ${line_no} of the suggestions: there is already one for \"${s.item_id}\"" } }
         let marks: Vec<Annotation> = []
@@ -85,7 +94,7 @@ pub fn parse_suggestions(bytes: [u8], project: Project, items: [Item]) -> Sugges
             if n > 1u64 { fail Problem { text: "line ${line_no} of the suggestions: ${n} labels, but \"multi\" is off" } }
         }
         marks.sort_by { a, b => if comes_first(project, a, b) { .Less } else if comes_first(project, b, a) { .Greater } else { .Equal } }
-        out.by_item.insert(s.item_id.clone(), Suggested { model: s.model.clone(), annotations: move marks })
+        out.by_item.insert(s.item_id.clone(), Suggested { model: s.model.clone(), flagged, annotations: move marks })
     }
     out
 }

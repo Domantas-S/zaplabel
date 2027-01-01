@@ -76,6 +76,9 @@ pub struct Suggested {
     /// Which model, if the file said so.
     @std.Json(omit_empty)
     pub model: str = ""
+    /// Somebody flagged it before, when labels are checked by a second person.
+    @std.Json(omit_empty)
+    pub flagged: Option<bool> = .None
     pub annotations: Vec<Annotation> = []
 }
 

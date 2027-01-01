@@ -41,7 +41,7 @@ pub fn first_page(s: Stored) -> zap.core.Start {
     let marks = std.bytes.Bytes.with_capacity(s.data.items.len())
     let first: Option<u64> = .None
     for i in 0..s.data.items.len() {
-        let m = zap.core.mark_of(s.log.state(s.data.items[i].id))
+        let m = zap.core.mark_of(s.log.loaded(s.data.items[i], s.data.suggestions.by_item.get_cloned(s.data.items[i].id)).state)
         if first is .None && zap.core.is_open(m) { first = .Some(i) }
         marks.push_byte(m)
     }

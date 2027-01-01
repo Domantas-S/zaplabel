@@ -29,6 +29,8 @@ pub struct Found {
     pub ignored: Vec<str> = []
     /// With a `zaplabel.json`, the items it makes, with their suggestions.
     pub ready: Vec<Loaded> = []
+    /// Labels downloaded from Zaplabel, for somebody else to check.
+    pub review: Option<Review> = .None
 }
 
 /// What a dataset holds, which decides the tasks to offer.
@@ -139,6 +141,11 @@ priv fn at(row: [str], i: Option<u64>) -> str { if i is .Some(k) && k < row.len(
 /// The column called `name`, in capitals or not.
 priv fn named(t: Table, name: str) -> Option<u64> { t.columns.find_index { c => std.text.ascii_lower_str(c) == name } }
 
+/// Whether the table is a CSV download from Zaplabel, see `to_csv`.
+pub fn is_labels_table(t: Table) -> bool {
+    t.columns.len() > 2u64 && t.columns[0] == "id" && t.columns.contains("flagged") && t.columns.contains("label")
+}
+
 /// The column with the texts: one with a telling name, or else the one with the longest cells.
 pub fn guess_column(t: Table) -> str {
     for name in ["text", "message", "body", "content", "comment", "review", "sentence", "question", "title"] {
@@ -153,6 +160,98 @@ pub fn guess_column(t: Table) -> str {
     if best < t.columns.len() { t.columns[best].clone() } else { "" }
 }
 
+/// A JSONL file from Zaplabel: finished items with their labels.
+@derive(Eq, Show, std.Json)
+pub struct Review {
+    pub name: str
+    pub text: str
+    pub items: Vec<Item> = []
+    pub task: Task = .Classify
+    /// The labels to choose from, as far as the file knows them.
+    pub options: Vec<str> = []
+    /// Those that are on some item, so they have to stay.
+    pub used: Vec<str> = []
+    /// Whether the labels can only be shown with these settings on.
+    pub multi: bool = false
+    pub transcribe: bool = false
+}
+
+/// What tells an exported line from somebody's own data.
+@derive(Eq, Show, std.Json)
+priv struct ReviewLine {
+    id: str
+    /// Missing in files from before 2 January 2027, and so are the options.
+    task: Option<Task> = .None
+    options: Vec<str> = []
+    flagged: bool
+    annotations: Vec<Annotation>
+}
+
+priv fn add_once(mut all: Vec<str>, name: str) { if !name.is_empty() && !all.contains(name) { all.push(name.clone()) } }
+
+/// Nothing if the file is something else.
+priv fn read_review(f: TextFile) -> Option<Review> fails { Problem } {
+    let out = Review { name: f.name.clone(), text: without_mark(f.text) }
+    let told: Option<Task> = .None
+    let (n, found): (u64, u64) = (0u64, 0u64)
+    for line in out.text.split("\n") {
+        n += 1u64
+        if line.trim().is_empty() { continue }
+        let x = std.json.decode<ReviewLine>(line.trim()) catch {
+            std.json.Bad { .. } => {
+                if found == 0u64 { return .None }
+                fail Problem { text: "line ${n} of ${f.name} is not an item with labels from Zaplabel" }
+            },
+        }
+        found += 1u64
+        if told is .None { told = x.task }
+        for o in x.options { add_once(mut out.options, o) }
+        let choices: u64 = 0u64
+        for a in x.annotations {
+            add_once(mut out.used, a.label)
+            if a.text is .Some(_) { out.transcribe = true }
+            match a.kind {
+                "choice" => choices += 1u64,
+                "span" => out.task = .Spans,
+                "box" => out.task = .Boxes,
+                "segment" => out.task = .Segments,
+                _ => {},
+            }
+        }
+        if choices > 1u64 { out.multi = true }
+    }
+    if found == 0u64 { return .None }
+    if told is .Some(t) { out.task = t }
+    for u in out.used { add_once(mut out.options, u) }
+    out.items = parse_jsonl(std.bytes.of_str(out.text))?
+    .Some(out)
+}
+
+/// The project for checking labels, and its items, which start with the labels they have. `typed` has one label
+/// per line.
+pub fn Review.start(r: Review, name: str, wants: Wants, typed: str) -> (Project, Vec<Loaded>) fails { Problem } {
+    let names: Vec<str> = []
+    // Commas do not separate here, because a label from the program may have one.
+    for line in typed.split("\n") { add_once(mut names, line.trim()) }
+    for u in r.used { if !names.contains(u) { fail Problem { text: "keep the label \"${u}\", because ${r.name} uses it" } } }
+    let p = project_with(name, r.task, Wants { multi: wants.multi || r.multi, transcribe: wants.transcribe || r.transcribe, auto_next: wants.auto_next }, names, r.items)?
+    p.items = r.name.clone()
+    p.suggestions = r.name.clone()
+    let before = parse_suggestions(std.bytes.of_str(r.text), p, r.items)?
+    (p, [Loaded { item: i.clone(), suggested: before.by_item.get_cloned(i.id) } for i in r.items])
+}
+
+/// Replaces paths with the names of the picked files, and refuses a list with files that were not picked.
+priv fn take_media(mut items: Vec<Item>, media: Set<str>, list: str) fails { Problem } {
+    for i in mut items {
+        for path in [i.image.clone(), i.clip.clone()] {
+            if !path.is_empty() && !media.contains(base_name(path)) { fail Problem { text: "choose ${base_name(path)} too, because ${base_name(list)} lists it" } }
+        }
+        if !i.image.is_empty() { i.image = base_name(i.image) }
+        if !i.clip.is_empty() { i.clip = base_name(i.clip) }
+    }
+}
+
 /// Sorts out the picked files. `media` has the names of those that are not text.
 pub fn look_at(files: [TextFile], media: [str]) -> Found fails { Problem } {
     let out = Found {}
@@ -163,6 +262,17 @@ pub fn look_at(files: [TextFile], media: [str]) -> Found fails { Problem } {
         out.media.push(m.clone())
     }
     for f in files { if f.name == "zaplabel.json" { take_config(mut out, f, files)?; return out } }
+    for f in files {
+        if !ends(f.name, ".jsonl") { continue }
+        let .Some(r) = read_review(f)? else { continue }
+        take_media(mut r.items, set_of(out.media), f.name)?
+        let listed: Set<str> = Set.new()
+        for i in r.items { let _ = listed.insert(if i.image.is_empty() { i.clip.clone() } else { i.image.clone() }) }
+        for m in out.media { if !listed.contains(m) { out.ignored.push(m.clone()) } }
+        for other in files { if other.name != f.name { out.ignored.push(other.name.clone()) } }
+        out.review = .Some(r)
+        return out
+    }
     for f in files {
         // Labels from an earlier session, which the website cannot go on with.
         if f.name == "labels.jsonl" { out.ignored.push(f.name.clone()); continue }
@@ -211,6 +321,7 @@ priv fn media_item(id: str, file: str) -> Item {
 /// Everything to label. Rows without a text or file are left out.
 pub fn Found.items(f: Found) -> Vec<Item> {
     if !f.ready.is_empty() { return [l.item.clone() for l in f.ready] }
+    if f.review is .Some(r) { return r.items.clone() }
     let out: Vec<Item> = []
     let listed: Set<str> = Set.new()
     if f.table is .Some(t) {
@@ -276,12 +387,16 @@ pub struct Wants { pub multi: bool = false, pub transcribe: bool = false, pub au
 /// Whether going on by itself is possible, so whether to offer it.
 pub fn can_go_on(task: Task, wants: Wants, clips: bool) -> bool { task == .Classify && !wants.multi && !(wants.transcribe && clips) }
 
-/// A project from the answers on the website. After 1 to 9, labels get letters that are still free.
+/// A project from the answers on the website.
 pub fn make_project(name: str, task: Task, wants: Wants, typed: str, items: [Item]) -> Project fails { Problem } {
+    project_with(name, task, wants, label_names(typed), items)?
+}
+
+/// After 1 to 9, labels get letters that are still free.
+priv fn project_with(name: str, task: Task, wants: Wants, names: [str], items: [Item]) -> Project fails { Problem } {
     if items.is_empty() { fail Problem { text: "there is nothing to label" } }
     let clips = kinds_of(items).clips > 0u64
     let p = Project { name: name.clone(), task, multi: wants.multi && task == .Classify, transcribe: wants.transcribe && clips, auto_next: wants.auto_next && can_go_on(task, wants, clips), clips }
-    let names = label_names(typed)
     if names.is_empty() && !(p.transcribe && task == .Classify) { fail Problem { text: "type at least one label" } }
     let taken: Vec<str> = [k.clone() for k in SITE_KEYS]
     for h in p.keys.table(p) { taken.push(std.text.ascii_lower_str(h.key)) }
@@ -305,13 +420,7 @@ priv fn take_config(mut out: Found, config: TextFile, files: [TextFile]) fails {
     } else {
         let text = file_text(files, p.items)?
         items = if ends(p.items, ".csv") { parse_csv(text)? } else { parse_jsonl(std.bytes.of_str(text))? }
-        for i in mut items {
-            for path in [i.image.clone(), i.clip.clone()] {
-                if !path.is_empty() && !media.contains(base_name(path)) { fail Problem { text: "choose ${base_name(path)} too, because ${base_name(p.items)} lists it" } }
-            }
-            if !i.image.is_empty() { i.image = base_name(i.image) }
-            if !i.clip.is_empty() { i.clip = base_name(i.clip) }
-        }
+        take_media(mut items, media, p.items)?
     }
     check_items(items, p.task)?
     p.clips = kinds_of(items).clips > 0u64

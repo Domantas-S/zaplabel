@@ -727,8 +727,9 @@ test "export to JSONL and CSV" {
     let p = Project { name: "t", multi: true, labels: [Label { name: "A", key: "1" }, Label { name: "B", key: "2" }] }
     let cell = "\"a, \"\"b\"\"\nc\""
     assert to_csv(p, all) == "id,text,file,flagged,label,suggested\n1,${cell},,false,A,true\n2,${cell},,false,A,false\n2,${cell},,false,B,true\n3,${cell},,false,,\n"
-    let lines = to_jsonl(all)
+    let lines = to_jsonl(p, all)
     assert lines.contains("\"changed\":false}\n{\"id\":\"2\"") && lines.contains("\"changed\":true}\n{\"id\":\"3\"")
+    assert lines.contains("\"task\":\"classify\",\"options\":[\"A\",\"B\"]")
     assert lines.ends_with("\"flagged\":false,\"annotations\":[]}\n")
 }
 

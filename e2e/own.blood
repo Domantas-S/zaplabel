@@ -148,6 +148,34 @@ fn test_own(mut t: Tab, s: Server, profile: str, shots: str)
     t.wait_gone("This cannot be undone")?
     start_over(mut t, s)?
 
+    // Somebody else opens the download, to check the labels.
+    t.pick("#pick", ["${s.data}/replies-labels.csv"])?
+    t.wait("ask for the JSONL file instead")?
+    t.key("Escape")?
+    t.wait("Files you can open")?
+    t.pick("#pick", ["${s.data}/replies-labels.jsonl"])?
+    t.wait("Check these labels")?
+    t.wait("4 texts")?
+    std.time.sleep(std.time.millis(100))
+    t.shot("${shots}/own-check.png")?
+    t.ctrl("Enter")?
+    t.wait("Labelled before")?
+    t.wait("1 / 4")?
+    t.shot("${shots}/own-check-label.png")?
+    t.key("Enter")?
+    t.wait("2 / 4")?
+    t.key("2")?
+    t.wait("You changed this")?
+    for i in 2..5u64 { t.key("Enter")?; if i < 4u64 { t.wait("${i + 1u64} / 4")? } }
+    t.wait("All 4 items are done")?
+    t.wait("changed by you")?
+    t.shot("${shots}/own-check-end.png")?
+    t.key("d")?
+    t.key("2")?
+    let checked = wait_file("${s.data}/replies-checked.jsonl")?
+    expect(checked.split("\"changed\":true").len() == 2u64 && checked.split("\"changed\":false").len() == 4u64, "the checked file is wrong: ${checked}")?
+    start_over(mut t, s)?
+
     // A dataset made for the program, with its settings.
     t.pick("#pick", ["site/suggestions/zaplabel.json", "site/suggestions/items.jsonl", "site/suggestions/suggestions.jsonl"])?
     t.wait("8 texts")?
@@ -234,6 +262,30 @@ fn test_own_media(mut t: Tab, s: Server, shots: str)
     t.wait("Downloaded My pictures-labels.json")?
     let coco = wait_json("${s.data}/My pictures-labels.json")?
     expect(coco.contains("3-cyclists.jpg") && coco.contains("\"bbox\""), "the COCO file is wrong: ${coco}")?
+    t.key("d")?
+    t.key("2")?
+    let _ = wait_file("${s.data}/My pictures-labels.jsonl")?
+    start_over(mut t, s)?
+
+    // Checking labels on pictures takes the pictures too.
+    t.pick("#pick", ["${s.data}/My pictures-labels.jsonl"])?
+    t.wait("Choose 1-tram-kassel.jpg too")?
+    t.pick("#pick", ["${s.data}/My pictures-labels.jsonl", "${s.data}/demo/street/1-tram-kassel.jpg", "${s.data}/demo/street/3-cyclists.jpg"])?
+    t.wait("Check these labels")?
+    std.time.sleep(std.time.millis(100))
+    t.ctrl("Enter")?
+    t.wait("Labelled before")?
+    t.wait("1 on this item")?
+    t.wait_gone("Loading the picture")?
+    t.shot("${shots}/own-check-picture.png")?
+    t.key("Enter")?
+    t.wait("2 / 2")?
+    t.wait("All saved")?
+    come_back(mut t, s)?
+    t.wait("1 of 2 items finished")?
+    t.key("Enter")?
+    t.wait("2 / 2")?
+    t.wait("Labelled before")?
     start_over(mut t, s)?
 
     t.pick("#pick", ["${s.data}/demo/recording/1-apollo-13.wav"])?

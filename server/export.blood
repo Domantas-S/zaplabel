@@ -42,7 +42,7 @@ pub fn export_labels(data: Dataset, path: str) -> str needs { std.sys.Fs, std.sy
     let unsized: u64 = 0u64
     let replaced: u64 = 0u64
     let text = match format {
-        .Jsonl => zap.core.to_jsonl(all),
+        .Jsonl => zap.core.to_jsonl(data.project, all),
         .Csv => zap.core.to_csv(data.project, all),
         .Coco => {
             let sizes: Vec<Option<zap.core.Size>> = []

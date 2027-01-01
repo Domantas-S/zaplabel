@@ -49,6 +49,7 @@ e2e/                   browser tests, driving Chromium from Blood
 public/                CSS, fonts, and the two JavaScript files: video control, and picked files
 scripts/               building and packing, also used by GitHub Actions
 .github/workflows/     tests on every push; downloads
+docs/                  the screenshot in the README
 site/                  the website: styles, demo examples, and where they came from
 fixtures/              sample datasets, and scripts that make pictures and clips
 CLAUDE.md
@@ -427,6 +428,14 @@ A website for Vercel, made of plain files. The first page asks for the visitor's
 - Limits: 12 MB of text, 5000 text files, and no waveform for sounds above 60 MB. The browser decides how much it keeps in all, and may clear it, so the page tells people to download their labels.
 - Label keys cannot be `E` or `D`, which the website needs itself.
 - If the browser refuses to keep anything, the page says so and works until the tab is closed. This is not covered by a browser test.
+- The first page lists the files that open, with samples. Keep the list in `ui/home.blood` in step with `is_image`, `is_sound` and `is_video`.
+
+**Checking labels** (`Review` in `core/own.blood`)
+
+- Somebody can open a JSONL download to check its labels. They become the suggestions of a new project, so the next download says what was changed. `Project.checks` is true when `items` and `suggestions` are the same file, which works in the program too.
+- For this, each exported line has the `task` and the `options`, which are all labels of the project. Without them, a checker could not choose a label that nobody had used. Files from before have neither, so the labels come from what was used.
+- A flag is passed on in `suggested.flagged`. Who labelled an item is not recorded, and a model's first suggestion is replaced by the labels that are being checked.
+- CSV files cannot be checked: they leave out the texts of marked spans, and the labels nobody used. The page says so.
 
 **Examples** (`Props.demo`, in `site/`)
 

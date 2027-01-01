@@ -45,6 +45,9 @@ priv struct Line {
     audio: str = ""
     @std.Json(omit_empty)
     video: str = ""
+    task: Task
+    /// Every label there was to choose from, so that somebody who checks the file can choose them too.
+    options: Vec<str>
     flagged: bool
     annotations: Vec<Annotation>
     @std.Json(omit_empty)
@@ -55,13 +58,14 @@ priv struct Line {
 }
 
 /// One finished item per line.
-pub fn to_jsonl(all: [Loaded]) -> str {
+pub fn to_jsonl(p: Project, all: [Loaded]) -> str {
     let out = ""
+    let options = [l.name.clone() for l in p.labels]
     for l in all {
         if l.state.status != .Done { continue }
         let line = Line {
             id: l.item.id.clone(), text: l.item.text.clone(), image: l.item.image.clone(),
-            flagged: l.state.flagged, annotations: l.state.annotations.clone(), suggested: l.suggested.clone(),
+            task: p.task, options: options.clone(), flagged: l.state.flagged, annotations: l.state.annotations.clone(), suggested: l.suggested.clone(),
         }
         if is_sound(l.item.clip) { line.audio = l.item.clip.clone() } else { line.video = l.item.clip.clone() }
         if l.suggested is .Some(g) { line.changed = .Some(!same_marks(l.state.annotations, g.annotations)) }

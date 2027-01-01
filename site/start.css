@@ -1,5 +1,8 @@
 /* The start page. Colours, type and keycaps come from app.css. */
 main.start { display: block; justify-items: normal; width: 100%; max-width: 1080px; margin: 0 auto; padding: 64px 24px 48px; }
+.start .brand { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin: -48px 0 40px; font-size: 16px; }
+.start .brand strong { font-weight: 600; }
+.start .brand a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 500; }
 .start h1 { max-width: 720px; font: 600 40px/1.15 var(--sans); letter-spacing: -.01em; text-wrap: balance; }
 .start .lead { max-width: 640px; margin-top: 16px; font-size: 20px; line-height: 1.5; text-wrap: pretty; }
 .start .small-screen { display: none; margin-top: 16px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; font-size: 16px; }
@@ -35,7 +38,7 @@ main.start { display: block; justify-items: normal; width: 100%; max-width: 1080
 .start footer ul { margin: 8px 0 0; padding: 0; list-style: none; columns: 300px; }
 .start footer li { padding: 4px 0; break-inside: avoid; }
 .start a:not(.example) { color: inherit; text-underline-offset: 3px; }
-@media (max-width: 640px) { main.start { padding-top: 32px; } .start h1 { font-size: 30px; } }
+@media (max-width: 640px) { main.start { padding-top: 32px; } .start .brand { margin: -24px 0 16px; } .start h1 { font-size: 30px; } }
 @media (max-width: 640px), (pointer: coarse) { .start .small-screen { display: block; } }
 
 /* The first screen: the visitor's own files. */
@@ -80,3 +83,11 @@ main.start { display: block; justify-items: normal; width: 100%; max-width: 1080
 .home .choice { display: flex; align-items: center; gap: 12px; min-height: 44px; margin-top: 12px; font-size: 16px; cursor: pointer; }
 .home .choice input { margin: 0; }
 .home .buttons { justify-content: flex-start; gap: 12px; }
+.home .formats { margin-top: 56px; padding-top: 24px; border-top: 1px solid var(--line); }
+.home .formats h2 { font: 600 23px/1.3 var(--sans); }
+.home .formats dl { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 16px 24px; margin: 20px 0; font-size: 16px; line-height: 1.5; }
+.home .formats dt { font-weight: 600; }
+.home .formats dd { margin: 0; }
+.home .formats p { max-width: 680px; font-size: 16px; line-height: 1.5; text-wrap: pretty; }
+.home .formats pre { margin: 8px 0 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font: 500 14px/1.6 var(--mono); overflow-x: auto; }
+@media (max-width: 640px) { .home .formats dl { grid-template-columns: 1fr; gap: 4px; } .home .formats dd { margin-bottom: 16px; } }

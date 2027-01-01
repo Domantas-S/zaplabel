@@ -120,3 +120,87 @@ test "labels from several visits count by when they were made" {
     }
     assert Log.in_order("nope\n").bad_lines == [1u64]
 }
+
+/// What somebody gets when they download `all`.
+priv fn downloaded(p: Project, all: [Loaded]) -> TextFile { file("replies-labels.jsonl", to_jsonl(p, all)) }
+
+priv fn labelled(id: str, marks: [Annotation], flagged: bool = false) -> Loaded {
+    Loaded { item: Item { id: id.clone(), text: "Zoë, hi" }, state: ItemState { status: .Done, flagged, annotations: [a.clone() for a in marks] } }
+}
+
+test "downloaded labels open again, for somebody else to check" {
+    let a = Annotation { kind: "choice", label: "A" }
+    let p = Project { name: "replies", labels: [Label { name: "A", key: "1" }, Label { name: "Yes, but", key: "2" }, Label { name: "Never used", key: "3" }] }
+    let f = downloaded(p, [labelled("x", [a]), labelled("y", [], true), Loaded { item: Item { id: "z", text: "open" } }])
+    let found = look_at([f.clone(), file("notes.txt", "Hi")], [])?
+    assert found.table is .None && found.ignored == ["notes.txt"]
+    // Only finished items are in the file.
+    assert found.items().len() == 2u64
+    let .Some(r) = found.review else { assert false; return }
+    assert r.task == .Classify && !r.multi && r.options == ["A", "Yes, but", "Never used"] && r.used == ["A"]
+    let (again, items) = r.start("replies", Wants {}, "A\nYes, but\nNever used\nNew")?
+    assert again.checks() && again.labels.len() == 4u64 && again.labels[1].name == "Yes, but"
+    let s = Session.new(start_all(again, "d", items, Log {}))
+    // Nothing counts as done until the second person agrees. The flag of the first one is still there.
+    assert s.totals() == Totals { done: 0u64, flagged: 1u64, open: 2u64 }
+    assert s.at == 0u64 && s.has_label("A")
+    let _ = s.accept()
+    let _ = s.choose(1u64)
+    let _ = s.accept()
+    let done: Vec<Loaded> = []
+    for l in s.items { if l is .Some(x) { done.push(x.clone()) } }
+    let t = tally(done)
+    assert t.agreed == 1u64 && t.changed == 1u64
+    let lines = to_jsonl(again, done)
+    assert lines.contains("\"changed\":false") && lines.contains("\"changed\":true")
+    // And once more, for a third.
+    assert look_at([file("b.jsonl", lines)], [])?.review is .Some(third) && third.used == ["A", "Yes, but"]
+    let gone = r.start("replies", Wants {}, "Never used") catch { Problem { text } => { assert text == "keep the label \"A\", because replies-labels.jsonl uses it"; return } }
+    assert gone.1.is_empty() && false
+}
+
+priv fn spot_at(x: f64) -> Option<Place> { .Some(Place { value: x }) }
+
+test "every task can be checked" {
+    let span = Annotation { kind: "span", label: "Person", start: spot_at(0.0), end: spot_at(3.0), quote: .Some("Zoë") }
+    let p = Project { name: "t", task: .Spans, labels: [Label { name: "Person", key: "1" }] }
+    let r = look_at([downloaded(p, [labelled("x", [span.clone()])])], [])?.review
+    let .Some(spans) = r else { assert false; return }
+    let (_, items) = spans.start("t", Wants {}, "Person")?
+    assert spans.task == .Spans && items[0].suggested is .Some(g) && g.annotations == [span]
+
+    let frame = Annotation { kind: "box", label: "Car", x: spot_at(1.0), y: spot_at(2.0), width: spot_at(3.0), height: spot_at(4.0) }
+    let picture = Loaded { item: Item { id: "1", image: "photos/a.jpg" }, state: ItemState { status: .Done, annotations: [frame] } }
+    let boxes = downloaded(Project { name: "t", task: .Boxes, labels: [Label { name: "Car", key: "1" }] }, [picture])
+    assert trouble([boxes.clone()], []) == "choose a.jpg too, because replies-labels.jsonl lists it"
+    let with = look_at([boxes], ["a.jpg", "b.jpg"])?
+    assert with.ignored == ["b.jpg"] && with.items()[0].image == "a.jpg" && with.review is .Some(b) && b.task == .Boxes
+
+    let said = Annotation { kind: "segment", label: "Crew", start: spot_at(1.0), end: spot_at(2.5), text: .Some("Hello") }
+    let sound = Loaded { item: Item { id: "1", clip: "a.wav" }, state: ItemState { status: .Done, annotations: [said] } }
+    let heard = look_at([downloaded(Project { name: "t", task: .Segments, transcribe: true, labels: [Label { name: "Crew", key: "1" }] }, [sound])], ["a.wav"])?
+    assert heard.review is .Some(c) && c.task == .Segments && c.transcribe
+}
+
+test "older downloads and other JSONL files" {
+    // Without the task and the options, they come from the labels.
+    let old = "{\"id\":\"1\",\"text\":\"x\",\"flagged\":false,\"annotations\":[{\"kind\":\"choice\",\"label\":\"B\"},{\"kind\":\"choice\",\"label\":\"A\"}]}\n"
+    assert look_at([file("a.jsonl", old)], [])?.review is .Some(r) && r.multi && r.options == ["B", "A"]
+    assert trouble([file("a.jsonl", "${old}{\"id\":\"2\"}\n")], []) == "line 2 of a.jsonl is not an item with labels from Zaplabel"
+    let own = look_at([file("a.jsonl", "{\"id\":\"1\",\"text\":\"x\",\"flagged\":false}\n")], [])?
+    assert own.review is .None && own.table is .Some(_)
+}
+
+test "the program checks a downloaded file too" {
+    let a = Annotation { kind: "choice", label: "A" }
+    let p = Project { name: "t", items: "r.jsonl", suggestions: "r.jsonl", labels: [Label { name: "A", key: "1" }] }
+    let text = to_jsonl(p, [labelled("x", [a.clone()], true)])
+    let items = parse_jsonl(std.bytes.of_str(text))?
+    let s = parse_suggestions(std.bytes.of_str(text), p, items)?
+    let l = Log {}.loaded(items[0], s.by_item.get_cloned("x"))
+    assert p.checks() && l.untouched() && l.state.flagged
+    // Taking the flag off lasts.
+    let log = Log {}
+    let _ = log.add(Event { event_id: "1", r#type: "unflag", item_id: "x", status: .Open, annotations: [a] })
+    assert !log.loaded(items[0], s.by_item.get_cloned("x")).state.flagged
+}

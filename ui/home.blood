@@ -5,6 +5,8 @@ namespace zap.ui
 /// The project, and after that one entry per piece of the log: `log/PROJECT/SESSION/NUMBER`. Each visit writes
 /// its own pieces, so two open tabs cannot overwrite each other's labels.
 const BASE: str = "zaplabel"
+/// Where the code is.
+pub const SOURCE: str = "https://github.com/Domantas-S/zaplabel"
 /// Copies of pictures, sounds and videos. `public/files.js` fills it.
 priv const FILES: str = "zaplabel-files"
 /// The database takes 16 MB at a time.
@@ -160,6 +162,12 @@ fn counted(n: u64, what: str) -> str { if n == 1u64 { "1 ${what}" } else { "${n}
 /// A name for the project, from the files.
 priv fn name_of(h: Home) -> str {
     if h.found.project is .Some(p) { return p.name.clone() }
+    if h.found.review is .Some(r) {
+        let name = zap.core.stem(r.name)
+        // Both endings that a download can have, see `to_download`.
+        for end in ["-labels", "-checked"] { if name.ends_with(end) && name.len() > end.len() { name = name[0u64..name.len() - end.len()].clone() } }
+        return name
+    }
     if h.found.table is .Some(t) { return zap.core.stem(t.name) }
     let k = zap.core.kinds_of(h.items)
     if k.texts == h.items.len() { "My texts" } else if k.pictures == h.items.len() { "My pictures" } else if k.films == h.items.len() { "My videos" } else if k.clips == h.items.len() { "My recordings" } else { "My files" }
@@ -174,6 +182,11 @@ priv fn took_files(mut h: Home, move files: Vec<web.FileData>) {
     h.found = zap.core.look_at(texts, h.media) catch { zap.core.Problem { text } => { h.problem = sentence(text); return } }
     h.items = h.found.items()
     h.task = .Classify
+    if h.found.review is .Some(r) {
+        h.task = r.task
+        h.labels = std.text.join(r.options, "\n")
+        h.wants = zap.core.Wants { multi: r.multi, transcribe: r.transcribe }
+    }
     h.step = .Ask
 }
 
@@ -189,6 +202,10 @@ priv fn sentence(text: str) -> str {
 /// Everything that is to be stored, or what is missing.
 priv fn to_save(h: Home, id: str) -> Saved fails { zap.core.Problem } {
     if h.found.project is .Some(p) { return Saved { id: id.clone(), project: p.clone(), items: h.found.ready.clone() } }
+    if h.found.review is .Some(r) {
+        let (project, items) = r.start(name_of(h), h.wants, h.labels)?
+        return Saved { id: id.clone(), project, items }
+    }
     let project = zap.core.make_project(name_of(h), h.task, h.wants, h.labels, h.items)?
     Saved { id: id.clone(), project, items: [zap.core.Loaded { item: i.clone() } for i in h.items] }
 }
@@ -374,6 +391,7 @@ priv fn draw_demo_link(mut v: web.View<Msg>) {
 }
 
 priv fn draw_pick(mut v: web.View<Msg>, s: State, h: Home) {
+    v.div(class: "brand") { v => v.strong { v => v.text("Zaplabel") }; v.link(SOURCE) { v => v.text("Code on GitHub") } }
     v.h1 { v => v.text("Label your data without touching the mouse") }
     v.p(class: "lead") { v => v.text("Sort texts, mark names, draw boxes on pictures, and mark moments in sounds and videos. Your files stay in this browser and are not sent anywhere.") }
     draw_zone(mut v, h, true)
@@ -382,6 +400,31 @@ priv fn draw_pick(mut v: web.View<Msg>, s: State, h: Home) {
     v.div(class: "or") { v =>
         v.p { v => v.text("No data at hand?") }
         draw_demo_link(mut v)
+    }
+    draw_formats(mut v)
+}
+
+priv fn draw_format(mut v: web.View<Msg>, name: str, text: str, sample: str) {
+    v.el("dt") { v => v.text(name) }
+    v.el("dd") { v =>
+        v.p { v => v.text(text) }
+        if !sample.is_empty() { v.el("pre") { v => v.text(sample) } }
+    }
+}
+
+/// Says what fits before somebody goes looking for files. The endings are those of `zap.core.is_image` and so on.
+priv fn draw_formats(mut v: web.View<Msg>) {
+    v.section(class: "formats") { v =>
+        v.h2 { v => v.text("Files you can open") }
+        v.el("dl") { v =>
+            draw_format(mut v, "A table of texts", "CSV or TSV with one text per row. The first row names the columns. They can have any name, and you choose the one with the texts afterwards. An id column is kept if every id is different.", "id,text\n17,Where is my parcel?\n18,\"Thanks, all is well\"")
+            draw_format(mut v, "JSON", "A .jsonl file with one object per line, or a .json file with a list of objects.", "{\"id\": \"17\", \"text\": \"Where is my parcel?\"}")
+            draw_format(mut v, "Plain text", "Each .txt file is one text to label.", "")
+            draw_format(mut v, "Pictures", "JPG, PNG, GIF, WebP, AVIF or BMP.", "")
+            draw_format(mut v, "Sounds and videos", "MP3, WAV, M4A, OGG or FLAC, and MP4, WebM or MOV. Your browser has to be able to play them. Most play MP4 with H.264.", "")
+            draw_format(mut v, "Labels to check", "The JSONL file that somebody downloaded from Zaplabel. You see their labels, and confirm or correct them. If it is about pictures, sounds or videos, choose those files at the same time.", "")
+        }
+        v.p { v => v.text("Choose as many files as you like, but only one table at a time. Texts must be saved as UTF-8 and can be 12 MB in all. Excel files do not open, so save them as \"CSV UTF-8\" first.") }
     }
 }
 
@@ -412,7 +455,9 @@ priv fn draw_tick(mut v: web.View<Msg>, key: str, text: str, on: bool, send: boo
 
 priv fn draw_ask(mut v: web.View<Msg>, h: Home) {
     let kinds = zap.core.kinds_of(h.items)
-    v.h1 { v => v.text(if h.found.project is .Some(p) { p.name.clone() } else { "What do you want to label?" }) }
+    let checks = h.found.review is .Some(_)
+    v.h1 { v => v.text(if h.found.project is .Some(p) { p.name.clone() } else if checks { "Check these labels" } else { "What do you want to label?" }) }
+    if checks { v.p(class: "lead") { v => v.text("Every item opens with the labels it has. Confirm them, or change them first. Your download will say which ones you changed.") } }
     v.section(class: "found") { v =>
         v.h2 { v => v.text(reads(h)) }
         if h.found.table is .Some(t) && !h.found.column.is_empty() {
@@ -424,6 +469,7 @@ priv fn draw_ask(mut v: web.View<Msg>, h: Home) {
                     for c in t.columns { if !c.is_empty() { v.option(c, c, c == h.found.column) } }
                 }
             }
+            if zap.core.is_labels_table(t) { v.p { v => v.text("This looks like labels from Zaplabel, but a CSV file opens without them. To check the labels, ask for the JSONL file instead.") } }
             if h.found.texts.is_empty() && skipped > 0u64 { v.p { v => v.text("${counted(skipped, "row")} left out, because that column is empty there") } }
         }
         if !h.items.is_empty() {
@@ -439,7 +485,7 @@ priv fn draw_ask(mut v: web.View<Msg>, h: Home) {
     }
     if h.found.project is .None {
         let tasks = kinds.tasks()
-        if tasks.len() > 1u64 {
+        if tasks.len() > 1u64 && !checks {
             v.el("fieldset", class: "tasks") { v =>
                 v.el("legend") { v => v.text("What to do") }
                 for t in tasks {
@@ -458,7 +504,7 @@ priv fn draw_ask(mut v: web.View<Msg>, h: Home) {
             }
         }
         v.el("label", class: "field") { v =>
-            v.span { v => v.text("Labels, one per line or with commas") }
+            v.span { v => v.text(if checks { "Labels, one per line. Add any that are missing" } else { "Labels, one per line or with commas" }) }
             v.el("textarea", id: "labels", key: "labels") { v =>
                 v.attr("rows", "4")
                 v.attr("spellcheck", "false")
@@ -467,14 +513,16 @@ priv fn draw_ask(mut v: web.View<Msg>, h: Home) {
                 v.on(web.INPUT) { e => .Some(.Home(.Labels(e.value.clone()))) }
             }
         }
-        v.p(class: "field-hint", id: "labels-hint") { v => v.text(hint_for(h.task)) }
-        if h.task == .Classify { draw_tick(mut v, "multi", "An item can have several labels", h.wants.multi) { on => .Home(.Multi(on)) } }
-        if kinds.clips > 0u64 { draw_tick(mut v, "transcribe", "Also type what is said", h.wants.transcribe) { on => .Home(.Transcribe(on)) } }
+        v.p(class: "field-hint", id: "labels-hint") { v => v.text(if checks { "The file already uses some of these, so those have to stay" } else { hint_for(h.task) }) }
+        // What the file already needs cannot be switched off.
+        let (several, said) = if h.found.review is .Some(r) { (r.multi, r.transcribe) } else { (false, false) }
+        if h.task == .Classify && !several { draw_tick(mut v, "multi", "An item can have several labels", h.wants.multi) { on => .Home(.Multi(on)) } }
+        if kinds.clips > 0u64 && !said { draw_tick(mut v, "transcribe", "Also type what is said", h.wants.transcribe) { on => .Home(.Transcribe(on)) } }
         if zap.core.can_go_on(h.task, h.wants, kinds.clips > 0u64) { draw_tick(mut v, "auto-next", "Go to the next item as soon as I choose a label", h.wants.auto_next) { on => .Home(.AutoNext(on)) } }
     }
     draw_problem(mut v, h)
     v.div(class: "buttons") { v =>
-        v.button_with("begin", .Home(.Begin), class: "first", disabled: h.busy) { v => cap(mut v, "Ctrl", true); cap(mut v, "Enter", true); v.text(if h.busy { "Storing your files" } else { "Start labelling" }) }
+        v.button_with("begin", .Home(.Begin), class: "first", disabled: h.busy) { v => cap(mut v, "Ctrl", true); cap(mut v, "Enter", true); v.text(if h.busy { "Storing your files" } else if checks { "Start checking" } else { "Start labelling" }) }
         v.button_with("other", .Home(.Other), class: "second", disabled: h.busy) { v => cap(mut v, "Escape"); v.text("Choose other files") }
     }
 }
@@ -537,10 +585,10 @@ fn to_download(s: State, what: Download) -> (str, str, str) {
     let all: Vec<zap.core.Loaded> = []
     for i in s.session.items { if i is .Some(l) { all.push(l.clone()) } }
     let p = s.session.project
-    let name = "${p.name}-labels"
+    let name = if p.checks() { "${p.name}-checked" } else { "${p.name}-labels" }
     match what {
         .Csv => ("${name}.csv", zap.core.to_csv(p, all), "text/csv;charset=utf-8"),
-        .Jsonl => ("${name}.jsonl", zap.core.to_jsonl(all), "application/x-ndjson"),
+        .Jsonl => ("${name}.jsonl", zap.core.to_jsonl(p, all), "application/x-ndjson"),
         .Coco => {
             // The boxes know how big their picture is. A picture without boxes goes without a size.
             let sizes: Vec<Option<zap.core.Size>> = []
@@ -556,6 +604,13 @@ fn to_download(s: State, what: Download) -> (str, str, str) {
     }
 }
 
+/// How many items the person who checks has changed.
+fn corrected(s: State) -> u64 {
+    let all: Vec<zap.core.Loaded> = []
+    for i in s.session.items { if i is .Some(l) { all.push(l.clone()) } }
+    zap.core.tally(all).changed
+}
+
 fn draw_sheet(s: State, mut v: web.View<Msg>) {
     let t = s.session.totals()
     v.div(class: "scrim", key: "sheet") { v =>
@@ -568,7 +623,7 @@ fn draw_sheet(s: State, mut v: web.View<Msg>) {
             let left = s.session.len() - t.done
             v.p { v => v.text(if t.done == 0u64 { "No item is finished yet. Confirm one with Enter first." } else { "${counted(t.done, "finished item")}.${if left > 0u64 { " ${left} not finished, so left out." } else { "" }}" }) }
             plain_button(mut v, "csv", "label", .Save(.Csv), t.done == 0u64) { v => cap(mut v, "1", false, true); v.span { v => v.text("CSV, for spreadsheets") } }
-            plain_button(mut v, "jsonl", "label", .Save(.Jsonl), t.done == 0u64) { v => cap(mut v, "2", false, true); v.span { v => v.text("JSONL, for programs") } }
+            plain_button(mut v, "jsonl", "label", .Save(.Jsonl), t.done == 0u64) { v => cap(mut v, "2", false, true); v.span { v => v.text("JSONL, for programs, or for somebody to check here") } }
             if draws_boxes(s) { plain_button(mut v, "coco", "label", .Save(.Coco), t.done == 0u64) { v => cap(mut v, "3", false, true); v.span { v => v.text("COCO, for training on boxes") } } }
         }
     }

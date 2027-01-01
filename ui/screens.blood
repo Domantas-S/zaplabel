@@ -378,7 +378,7 @@ priv fn draw_demo_end(s: State, done: u64, mut v: web.View<Msg>) {
     let all: Vec<zap.core.Loaded> = []
     for i in s.session.items { if i is .Some(l) { all.push(l.clone()) } }
     v.h3 { v => v.text("Your labels, as Zaplabel exports them") }
-    v.el("pre") { v => v.attr("tabindex", "0"); v.text(zap.core.to_jsonl(all)) }
+    v.el("pre") { v => v.attr("tabindex", "0"); v.text(zap.core.to_jsonl(s.session.project, all)) }
 }
 
 priv fn draw_leaving(mut v: web.View<Msg>) {
@@ -403,6 +403,7 @@ priv fn draw_end(s: State, mut v: web.View<Msg>) {
             v.div { v => v.dt { v => v.text("finished") }; v.dd { v => v.text("${t.done}") } }
             v.div { v => v.dt { v => v.text("unfinished") }; v.dd { v => v.text("${t.open}") } }
             v.div { v => v.dt { v => v.text("flagged for review") }; v.dd { v => v.text("${t.flagged}") } }
+            if s.own && s.session.project.checks() { v.div { v => v.dt { v => v.text("changed by you") }; v.dd { v => v.text("${corrected(s)}") } } }
         }
         if !s.demo.is_empty() { draw_demo_end(s, t.done, mut v); return }
         v.p { v =>
@@ -462,6 +463,14 @@ priv fn draw_suggested(s: State, mut v: web.View<Msg>) {
     let .Some(l) = s.session.now() else { return }
     v.p(class: "suggested-by") { v =>
         let .Some(g) = l.suggested else { v.text("No suggestion for this item"); return }
+        if s.session.project.checks() {
+            if l.untouched() {
+                v.text(if g.annotations.is_empty() { "Left without a label. " } else { "Labelled before. " })
+                cap(mut v, s.session.project.keys.accept)
+                v.text(" confirms")
+            } else { v.text(if zap.core.same_marks(l.state.annotations, g.annotations) { "Confirmed as it was" } else { "You changed this" }) }
+            return
+        }
         let who = if g.model.is_empty() { "the model" } else { g.model.clone() }
         if l.untouched() {
             if g.annotations.is_empty() { v.text("Nothing found by ${who}"); return }
