@@ -353,10 +353,10 @@ pub fn draw_clip(s: State, mut v: web.View<Msg>) {
 
 priv fn draw_broken(s: State, path: str, mut v: web.View<Msg>) {
     let title = if zap.core.is_video(path) { "This video cannot be played" } else { "This sound cannot be played" }
-    let why = "The file may be missing or damaged, or of a kind this browser cannot play. Put it right and try again, or skip this item and carry on."
+    let why = "The file may be missing or damaged, or of a kind this browser cannot play. Put it right and try again, or go on to the next item."
     draw_notice(mut v, title, path, why, true) { v =>
         action_button(mut v, s, .Retry, "Try again")
-        action_button(mut v, s, .Skip, "Skip")
+        action_button(mut v, s, .Next, "Skip")
         action_button(mut v, s, .Flag, "Flag")
     }
 }

@@ -178,12 +178,12 @@ fn test_clips(mut t: Tab, s: Server, shots: str)
     std.time.sleep(std.time.millis(1500))
     std.sys.Stdio.eprintln("clips: this browser ${if t.html()?.contains("cannot be played") { "cannot play" } else { "plays" }} H.264 in MP4")
     t.shot("${shots}/clip-mp4.png")?
-    t.key("x")?
+    t.key("k")?
     t.wait("This video cannot be played")?
     t.wait("clips/broken.webm")?
     t.key("1")?
     t.shot("${shots}/clip-broken.png")?
-    t.key("x")?
+    t.key("k")?
     t.wait("This sound cannot be played")?
     t.wait("clips/gone.wav")?
     let good = std.sys.Fs.read("${s.data}/clips/talk.wav") catch { _ => fail Failed { what: "no sound" } }

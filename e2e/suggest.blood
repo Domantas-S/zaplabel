@@ -32,10 +32,8 @@ fn test_suggest(mut t: Tab, mut s: Server, app: str, shots: str)
     t.key("3")?
     t.key("Enter")?
     t.wait("4 / 8")?
-    t.key("x")?
+    t.key("k")?
     t.wait("Nothing found by topic-model-2")?
-    t.key("Enter")?
-    t.wait("Choose a label first")?
     t.key("4")?
     t.key("Enter")?
     t.wait("6 / 8")?
@@ -55,7 +53,8 @@ fn test_suggest(mut t: Tab, mut s: Server, app: str, shots: str)
     // The server sends the item with the page. Keys only work once the app runs and shows its status.
     t.wait("All saved")?
     t.wait("No suggestion for this item")?
-    keys(mut t, "j", 3u64)?
+    t.wait("4 / 8")?
+    t.key("j")?
     t.wait("3 / 8")?
     t.wait("Changed from what topic-model-2 suggested")?
     t.key("j")?
@@ -80,6 +79,8 @@ fn test_suggest_boxes(mut t: Tab, s: Server, app: str, shots: str)
 {
     t.wait("2 on this item")?
     t.wait("Suggested by boxes-1")?
+    // The server sends the labels with the page, but the picture comes only once the app runs.
+    t.wait("picture-0-0")?
     t.wait_gone("Loading the picture")?
     t.shot("${shots}/suggest-boxes.png")?
     // The second box is wrong. Delete it, and move the first by one pixel, which also puts it on a whole one.

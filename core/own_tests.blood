@@ -65,13 +65,14 @@ test "a table can name the pictures" {
 test "labels get free keys" {
     assert label_names(" Red, blue\nblue\n\n Green ,") == ["Red", "blue", "Green"]
     let items: Vec<Item> = [Item { id: "1", text: "x" }]
-    let p = make_project("t", .Classify, true, true, "a,b,c,d,e,f,g,h,i,j,k,l", items)?
-    // W and X are not free: X skips. E and D belong to the website.
+    let p = make_project("t", .Classify, Wants { multi: true, transcribe: true, auto_next: true }, "a,b,c,d,e,f,g,h,i,j,k,l", items)?
+    // E and D belong to the website.
     assert p.labels[8].key == "9" && p.labels[9].key == "q" && p.labels[11].key == "a"
-    assert p.multi && !p.transcribe
-    let spans = make_project("t", .Spans, true, false, "a", items)?
+    assert p.multi && !p.transcribe && !p.auto_next
+    assert make_project("t", .Classify, Wants { transcribe: true, auto_next: true }, "a", items)?.auto_next
+    let spans = make_project("t", .Spans, Wants { multi: true }, "a", items)?
     assert !spans.multi
-    let none = make_project("t", .Classify, false, false, " , ", items) catch { Problem { text } => { assert text == "type at least one label"; return } }
+    let none = make_project("t", .Classify, Wants {}, " , ", items) catch { Problem { text } => { assert text == "type at least one label"; return } }
     assert none.labels.is_empty() && false
 }
 

@@ -55,7 +55,12 @@ pub struct Annotation {
 /// `Open` covers items nobody has looked at and drafts that were not accepted yet.
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "lowercase")
-pub enum Status { Open, Done, Skipped }
+pub enum Status {
+    Open
+    Done
+    /// Only in older files. It counts as open.
+    Skipped
+}
 
 /// Everything known about one item.
 @derive(Eq, Show, std.Json)
@@ -79,7 +84,7 @@ pub struct Suggested {
 @derive(Eq, Show, std.Json)
 pub struct Event {
     pub event_id: str
-    /// "draft", "save", "skip", "flag", "unflag" or "undo".
+    /// "draft", "save", "flag", "unflag" or "undo". Older files also have "skip".
     pub r#type: str
     pub item_id: str
     /// When the user did it, in UTC (RFC 3339).
@@ -110,7 +115,7 @@ pub fn Log.add(mut log: Log, move e: Event) -> bool {
     let Event { event_id, item_id, status, flagged, annotations, suggested, .. } = e
     if !log.ids.insert(move event_id) { return false }
     if move suggested is .Some(g) { log.suggested.insert(item_id.clone(), move g) }
-    log.states.insert(move item_id, ItemState { status, flagged, annotations })
+    log.states.insert(move item_id, ItemState { status: if status == .Skipped { .Open } else { status }, flagged, annotations })
     true
 }
 

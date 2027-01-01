@@ -47,6 +47,8 @@ pub struct State {
     pub keep: Keep = Keep {}
     /// The download dialog.
     pub sheet: bool = false
+    /// Asked whether to leave the demo, which forgets the labels.
+    pub leaving: bool = false
     /// The app is running in the browser. Until then, the page is only the server's HTML.
     pub ready: bool = false
     pub queue: Vec<Unsent> = []
@@ -104,7 +106,7 @@ pub struct State {
 
 /// The framework stores the state as bytes. JSON will do, because that only happens on hot reload.
 impl web.Wire for State {
-    fn schema() -> u64 { std.hash.xxh64(std.bytes.of_str("zap.ui.State:2"), 0u64) }
+    fn schema() -> u64 { std.hash.xxh64(std.bytes.of_str("zap.ui.State:3"), 0u64) }
     fn put(x: Self, mut out: web.WireOut) { out.str(std.json.encode(x)) }
     fn take(mut src: web.WireIn) -> Self fails { web.WireError } {
         let text = src.str()?
@@ -152,6 +154,7 @@ pub enum Msg {
     TryAgain
     /// Back to the demo's list of examples, or to the website's first screen.
     Leave
+    Stay
     Home(HomeMsg)
     Kept(Result<web.IdbReply, web.IdbError>)
     Sheet(bool)
@@ -384,15 +387,16 @@ priv fn act(mut s: State, a: zap.core.Action, mut c: web.Cmds<Msg>) {
     }
     match a {
         .Accept => {
-            if !visible(s) { c.skip_draw(); return }
-            if !s.session.can_accept() {
-                s.hint = if s.session.project.labels.is_empty() { "Type what is said first, or skip" } else { "Choose a label first, or skip" }
-                return
-            }
+            if s.session.at_end() { c.skip_draw(); return }
+            // Nobody can confirm what they have not seen.
+            if !visible(s) { s.session.next(); s.hint = "Item ${at + 1u64} was not on screen yet, so it is not confirmed"; return }
             save(mut s, s.session.accept(), at, mut c)
         },
-        .Next => s.session.next(),
-        .Previous => s.session.previous(),
+        .Next | .Previous => {
+            let left = s.session.unconfirmed()
+            if a == .Next { s.session.next() } else { s.session.previous() }
+            if left && s.session.at != at { s.hint = "Item ${at + 1u64} has labels that are not confirmed" }
+        },
         .Undo => {
             if s.boxer.unlabelled() { s.boxer.clear(); return }
             let e = s.session.undo()
@@ -401,7 +405,6 @@ priv fn act(mut s: State, a: zap.core.Action, mut c: web.Cmds<Msg>) {
             s.boxer.clear()
             save(mut s, move e, s.session.at, mut c)
         },
-        .Skip => save(mut s, s.session.skip(), at, mut c),
         .Flag => save(mut s, s.session.flag(), at, mut c),
         .Retry => { try_again(mut s, mut c); retry_picture(mut s, mut c)
             if s.clip.failed { s.clip = zap.core.Clip { at, jumps: s.clip.jumps + 1u64, loops: s.clip.loops, tries: s.clip.tries + 1u64 } }
@@ -477,7 +480,7 @@ priv fn retry_picture(mut s: State, mut c: web.Cmds<Msg>) {
 pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
     let at = s.session.at
     match msg {
-        .Do(_) | .Choose(_) | .Mark(_) | .PreviousMark | .Review(_) | .Down(_) | .Up | .Rested | .Track(_, _) | .StopTyping | .Typing(false) | .Sheet(_) | .Leave => {
+        .Do(_) | .Choose(_) | .Mark(_) | .PreviousMark | .Review(_) | .Down(_) | .Up | .Rested | .Track(_, _) | .StopTyping | .Typing(false) | .Sheet(_) | .Leave | .Stay => {
             keep_words(mut s, mut c)
             if msg is .Up { s.boxer.release(marks(s)) }
             place_box(mut s, mut c)
@@ -570,6 +573,7 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             if marks_time(s) { mark_time(mut s, i, mut c); return }
             if draws_boxes(s) && s.boxer.current(marks(s)) is .None { s.hint = "Draw or choose a box first"; return }
             let e = match s.session.project.task {
+                .Classify if s.session.project.auto_next => s.session.choose_and_go(i),
                 .Classify | .Segments => s.session.choose(i),
                 .Spans => s.session.mark(mut s.pick, i),
                 .Boxes => s.session.label_box(mut s.boxer, i),
@@ -607,12 +611,15 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         },
         .TryAgain => try_again(mut s, mut c),
         .Leave => {
-            if !s.own { c.load("/demo/") } else if s.home is .Some(h) { if h.busy { c.skip_draw() } else { c.load("/demo/") } } else if s.queue.is_empty() {
+            if !s.own {
+                if s.leaving || s.session.history.is_empty() { c.load("/demo/") } else { s.leaving = true; s.help = false }
+            } else if s.home is .Some(h) { if h.busy { c.skip_draw() } else { c.load("/demo/") } } else if s.queue.is_empty() {
                 if s.keep.off { s.hint = "Leaving would lose your labels. Download them first" } else { c.load("/") }
             } else {
                 s.hint = "Still saving your last labels. Try again in a moment"
             }
         },
+        .Stay => s.leaving = false,
         .StillWaiting => s.waiting = true,
         .Frame(f) => { s.waited_ms = f.dt_ms; c.request_frame("painted"); c.skip_draw() },
         .Painted(f) => {
@@ -640,6 +647,12 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
         sub.idb("kept") { move r => .Kept(move r) }
         sub.files("sound") { move r => .Sound(move r) }
     }
+    if s.leaving {
+        sub.shortcut("y", .Leave)
+        for key in ["Escape", LEAVE_KEY] { sub.shortcut(key, .Stay) }
+        listen_saving(s, mut sub)
+        return
+    }
     if s.sheet {
         sub.shortcut("1", .Save(.Csv))
         sub.shortcut("2", .Save(.Jsonl))
@@ -656,8 +669,7 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
     }
     if s.session.at_end() {
         sub.shortcut("1", .Review(.Flagged))
-        sub.shortcut("2", .Review(.Skipped))
-        sub.shortcut("3", .Review(.Open))
+        sub.shortcut("2", .Review(.Open))
     } else {
         let labels = s.session.project.labels
         for i in 0..labels.len() { sub.shortcut(labels[i].key, .Choose(i)) }

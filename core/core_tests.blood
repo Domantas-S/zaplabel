@@ -101,7 +101,6 @@ test "spans can be added, overlap, change and go" {
     assert spans(s.unmark(mut p)) == "B:Oslo"
     assert s.unmark(mut p) is .None
     assert spans(s.undo()) == "A:University of Oslo|B:Oslo"
-    assert s.can_accept()
 }
 
 test "the same span is not stored twice" {
@@ -193,15 +192,6 @@ test "one label per item: a second key replaces the first" {
     assert s.marks == [100u8, 46u8, 46u8]
 }
 
-test "accepting needs a label unless several are allowed" {
-    let s = session(false, 2u64)
-    assert s.accept() is .None
-    assert s.at == 0u64
-    let m = session(true, 2u64)
-    assert labels(m.accept()) == "save i0 Status.Done false "
-    assert m.at == 1u64
-}
-
 test "several labels keep the project's order" {
     let s = session(true, 1u64)
     let _ = s.choose(2u64)
@@ -216,8 +206,8 @@ test "changing a finished item keeps it finished" {
     let _ = s.accept()
     s.previous()
     assert labels(s.choose(1u64)) == "save i0 Status.Done false B"
-    // Taking the only label away means it still needs one.
-    assert labels(s.choose(1u64)) == "draft i0 Status.Open false "
+    // No label is an answer too.
+    assert labels(s.choose(1u64)) == "save i0 Status.Done false "
 }
 
 test "accepting an unchanged item only moves on" {
@@ -234,7 +224,7 @@ test "undo goes back through every kind of change" {
     let _ = s.choose(0u64)
     let _ = s.accept()
     let _ = s.flag()
-    let _ = s.skip()
+    let _ = s.accept()
     assert s.at == 2u64
     assert labels(s.undo()) == "undo i1 Status.Open true "
     assert s.at == 1u64
@@ -248,30 +238,56 @@ test "undo goes back through every kind of change" {
 
 test "undo works from the end screen" {
     let s = session(false, 1u64)
-    let _ = s.skip()
+    let _ = s.accept()
     assert s.at_end()
     assert labels(s.undo()) == "undo i0 Status.Open false "
     assert !s.at_end()
 }
 
-test "a skipped item can still be labelled" {
-    let s = session(false, 2u64)
-    let _ = s.skip()
+test "confirming keeps the labels as they are, also none" {
+    let s = session(true, 3u64)
+    assert labels(s.accept()) == "save i0 Status.Done false "
+    let _ = s.choose(2u64)
+    let _ = s.choose(0u64)
+    assert s.unconfirmed()
+    assert labels(s.accept()) == "save i1 Status.Done false A+C"
+    // Moving confirms nothing.
+    let _ = s.choose(0u64)
+    s.next()
     s.previous()
-    assert labels(s.choose(2u64)) == "draft i0 Status.Open false C"
+    assert s.at == 2u64 && s.unconfirmed()
+    assert s.totals() == Totals { done: 2u64, open: 1u64 }
+}
+
+test "a project can go on as soon as a label is chosen" {
+    let s = session(false, 2u64)
+    assert labels(s.choose_and_go(1u64)) == "save i0 Status.Done false B"
+    assert s.at == 1u64
+    s.previous()
+    assert labels(s.choose_and_go(0u64)) == "save i0 Status.Done false A"
+    s.previous()
+    assert labels(s.choose_and_go(0u64)) == "save i0 Status.Done false " && s.at == 0u64
+    assert labels(s.undo()) == "undo i0 Status.Done false A"
+}
+
+test "items skipped in older files are open" {
+    let old = Event { event_id: "1", r#type: "skip", item_id: "a", status: .Skipped, flagged: true }
+    let log = Log {}
+    assert log.add(move old)
+    assert mark_of(log.state("a")) == '!'
 }
 
 test "review goes only through matching items" {
     let s = session(false, 5u64)
     for i in 0..5u64 {
-        if i == 1u64 || i == 3u64 { let _ = s.skip(); continue }
+        if i == 1u64 || i == 3u64 { s.next(); continue }
         let _ = s.choose(0u64)
         let _ = s.accept()
     }
     assert s.at_end()
     s.review(.Flagged)
     assert s.at_end()
-    s.review(.Skipped)
+    s.review(.Open)
     assert s.at == 1u64
     let _ = s.choose(0u64)
     let _ = s.accept()
@@ -283,9 +299,9 @@ test "review goes only through matching items" {
 }
 
 test "a session starts at the first open item" {
-    let s = Session.new(Start { project: project(false), marks: "dSs!.d" })
+    let s = Session.new(Start { project: project(false), marks: "dDd!.d" })
     assert s.at == 3u64
-    assert s.totals() == Totals { done: 2u64, skipped: 2u64, flagged: 2u64, open: 2u64 }
+    assert s.totals() == Totals { done: 4u64, flagged: 2u64, open: 2u64 }
     assert Session.new(Start { project: project(false), marks: "dd" }).at_end()
 }
 
@@ -293,7 +309,7 @@ test "items arrive in pages and never replace newer labels" {
     let s = Session.new(Start { project: project(false), marks: "..." })
     assert s.missing() == .Some(0u64)
     assert s.choose(0u64) is .None
-    assert s.skip() is .None && s.at == 0u64
+    assert s.accept() is .None && s.at == 0u64
     s.receive(0u64, [Loaded { item: Item { id: "a", text: "x" } }])
     assert s.missing() == .Some(1u64)
     let _ = s.choose(0u64)
@@ -303,7 +319,7 @@ test "items arrive in pages and never replace newer labels" {
 }
 
 test "the strip groups items when there are too many" {
-    let marks = std.bytes.of_str("dddsd.dDd")
+    let marks = std.bytes.of_str("ddddd.dDd")
     assert strip_marks(marks, 9u64).1 == marks
     assert strip_marks(marks, 3u64) == (3u64, std.bytes.of_str("d.D"))
 }
@@ -312,7 +328,7 @@ test "a new session matches the state the log gives back" {
     let s = session(true, 3u64)
     let log = Log {}
     let n: u64 = 0u64
-    let events = [s.choose(0u64), s.accept(), s.flag(), s.skip(), s.undo(), s.choose(1u64), s.accept(), s.undo()]
+    let events = [s.choose(0u64), s.accept(), s.flag(), s.accept(), s.undo(), s.choose(1u64), s.accept(), s.undo()]
     for e in move events {
         let .Some(ev) = move e else { continue }
         n += 1u64
@@ -336,8 +352,10 @@ test "project config" {
     assert problem(r#"{"name":"n","labels":[{"name":"A"},{"name":"B"}]}"#) == "ok 2"
     assert problem(r#"{"name":"n","labels":[{"name":"A"},{"name":"B","key":"b"}]}"#) == "ok b"
     assert problem(r#"{"name":"n","labels":[]}"#) == "zaplabel.json has no labels"
-    assert problem(r#"{"name":"n","labels":[{"name":"A","key":"X"}]}"#) == "the key X is used twice"
+    assert problem(r#"{"name":"n","labels":[{"name":"A","key":"F"}]}"#) == "the key F is used twice"
     assert problem(r#"{"name":"n","keys":{"skip":"s"},"labels":[{"name":"A","key":"x"}]}"#) == "ok x"
+    assert problem(r#"{"name":"n","auto_next":true,"labels":[{"name":"A"}]}"#) == "ok 1"
+    assert problem(r#"{"name":"n","auto_next":true,"multi":true,"labels":[{"name":"A"}]}"#).contains("only works with one label")
     assert problem(r#"{"name":"n","labels":[{"name":"A"},{"name":"A"}]}"#) == "the label \"A\" is there twice"
     assert problem(r#"{"name":"n","label":[]}"#).starts_with("zaplabel.json is not valid")
 }
@@ -606,15 +624,11 @@ test "words belong to a segment or to the whole clip" {
 test "choosing a label keeps the typed words" {
     let s = session(false, 1u64)
     let _ = s.write(.None, "Hello")
-    assert !s.can_accept()
     let _ = s.choose(0u64)
-    assert s.can_accept()
     let .Some(l) = s.now() else { assert false; return }
     assert words_of(l.state.annotations, .None) == "Hello"
     let only = Session.new(Start { project: Project { name: "t", transcribe: true, clips: true }, marks: ".", items: [Loaded { item: Item { id: "i", clip: "a.mp3" } }] })
-    assert !only.can_accept()
     let _ = only.write(.None, "Hi")
-    assert only.can_accept()
 }
 
 test "clips can be named audio or video" {

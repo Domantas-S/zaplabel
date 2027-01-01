@@ -269,17 +269,24 @@ pub fn label_names(typed: str) -> Vec<str> {
 /// Keys that the website itself uses next to those of the project: to leave, and to download.
 pub const SITE_KEYS: [str; 2] = ["e", "d"]
 
+/// What is ticked when a project starts.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Wants { pub multi: bool = false, pub transcribe: bool = false, pub auto_next: bool = false }
+
+/// Whether going on by itself is possible, so whether to offer it.
+pub fn can_go_on(task: Task, wants: Wants, clips: bool) -> bool { task == .Classify && !wants.multi && !(wants.transcribe && clips) }
+
 /// A project from the answers on the website. After 1 to 9, labels get letters that are still free.
-pub fn make_project(name: str, task: Task, multi: bool, transcribe: bool, typed: str, items: [Item]) -> Project fails { Problem } {
+pub fn make_project(name: str, task: Task, wants: Wants, typed: str, items: [Item]) -> Project fails { Problem } {
     if items.is_empty() { fail Problem { text: "there is nothing to label" } }
     let clips = kinds_of(items).clips > 0u64
-    let p = Project { name: name.clone(), task, multi: multi && task == .Classify, transcribe: transcribe && clips, clips }
+    let p = Project { name: name.clone(), task, multi: wants.multi && task == .Classify, transcribe: wants.transcribe && clips, auto_next: wants.auto_next && can_go_on(task, wants, clips), clips }
     let names = label_names(typed)
     if names.is_empty() && !(p.transcribe && task == .Classify) { fail Problem { text: "type at least one label" } }
     let taken: Vec<str> = [k.clone() for k in SITE_KEYS]
     for h in p.keys.table(p) { taken.push(std.text.ascii_lower_str(h.key)) }
     let free: Vec<str> = []
-    for k in "1 2 3 4 5 6 7 8 9 q w a s g h y u v b m p r n c t i o l".split(" ") { if !taken.contains(k.clone()) { free.push(k.clone()) } }
+    for k in "1 2 3 4 5 6 7 8 9 q w a s x g h y u v b m p r n c t i o l".split(" ") { if !taken.contains(k.clone()) { free.push(k.clone()) } }
     if names.len() > free.len() { fail Problem { text: "there are ${names.len()} labels, but only ${free.len()} keys for them" } }
     for i in 0..names.len() { p.labels.push(Label { name: names[i].clone(), key: free[i].clone() }) }
     p.check_keys()?

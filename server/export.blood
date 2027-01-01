@@ -66,7 +66,7 @@ pub fn export_labels(data: Dataset, path: str) -> str needs { std.sys.Fs, std.sy
         },
     }
     let said = "wrote ${many(t.done, "finished item")} to ${path}"
-    if t.skipped + t.open > 0u64 { said.push(", and left out ${t.skipped} skipped and ${t.open} unfinished") }
+    if t.open > 0u64 { said.push(", and left out ${t.open} unfinished") }
     if t.agreed + t.changed > 0u64 { said.push("\nsuggestions: ${t.agreed} accepted as they were, ${t.changed} changed") }
     if unsized > 0u64 { said.push("\n${many(unsized, "picture")} without a width and height, because only PNG and JPEG files can be measured") }
     if replaced > 0u64 { said.push("\nwarning: ${many(replaced, "picture")} changed size since the boxes were drawn") }

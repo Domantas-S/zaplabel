@@ -32,13 +32,21 @@ fn test_site(mut t: Tab, s: Server, shots: str)
     t.key("?")?
     t.wait("Back to the examples")?
     t.key("Escape")?
-    keys(mut t, "x", 11u64)?
+    keys(mut t, "k", 11u64)?
     // What the visitor did, in the format of an export.
     t.wait("Your labels, as Zaplabel exports them")?
     t.wait("msg-01")?
     t.wait("Billing")?
     t.shot("${shots}/demo-end.png")?
+    // Leaving forgets the labels, so it asks first.
     t.key("e")?
+    t.wait("Leave this example?")?
+    t.shot("${shots}/demo-leave.png")?
+    t.key("Escape")?
+    t.wait_gone("Leave this example?")?
+    t.key("e")?
+    t.wait("Leave this example?")?
+    t.key("y")?
     t.wait("Try Zaplabel with an example")?
     // Nothing is kept.
     open_example(mut t, s, "messages")?
@@ -73,8 +81,8 @@ fn test_site(mut t: Tab, s: Server, shots: str)
         t.wait("Drop your files here")?
         open_example(mut t, s, "street")?
         t.wait_gone("Loading the picture")?
-        for _i in 0..4u64 { t.key("x")?; std.time.sleep(std.time.millis(pause)) }
-        t.wait("Go to skipped (4)")?
+        for _i in 0..4u64 { t.key("k")?; std.time.sleep(std.time.millis(pause)) }
+        t.wait("Go to unfinished (4)")?
         t.wait("stage boxes away")?
         t.shot("${shots}/demo-street-end.png")?
         for n in ["4", "3", "2", "1"] {

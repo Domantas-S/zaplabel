@@ -36,6 +36,8 @@ pub struct Project {
     pub question: str = "Labels"
     /// Whether an item can have several labels.
     pub multi: bool = false
+    /// Whether choosing a label also confirms it and goes on. Only with one label per item and nothing to type.
+    pub auto_next: bool = false
     /// Whether to type what is said, in each segment or for the whole clip.
     pub transcribe: bool = false
     pub labels: Vec<Label> = []
@@ -57,6 +59,7 @@ pub fn Project.parse(json: [u8]) -> Project fails { Problem } {
         },
     }
     if p.labels.is_empty() && !(p.transcribe && p.task == .Classify) { fail Problem { text: "zaplabel.json has no labels" } }
+    if p.auto_next && (p.task != .Classify || p.multi || p.transcribe) { fail Problem { text: "\"auto_next\" in zaplabel.json only works with one label per item, and not with \"multi\", \"transcribe\" or a task" } }
     p.clips = false
     p.check_keys()?
     p

@@ -45,8 +45,7 @@ pub struct Home {
     pub found: zap.core.Found = zap.core.Found {}
     pub items: Vec<zap.core.Item> = []
     pub task: zap.core.Task = .Classify
-    pub multi: bool = false
-    pub transcribe: bool = false
+    pub wants: zap.core.Wants = zap.core.Wants {}
     pub labels: str = ""
     pub saved: Option<Saved> = .None
     /// Pieces of the log: names still to read, and what was in the others.
@@ -78,6 +77,7 @@ pub enum HomeMsg {
     Task(zap.core.Task)
     Multi(bool)
     Transcribe(bool)
+    AutoNext(bool)
     Labels(str)
     Begin
     /// Back to choosing files.
@@ -189,7 +189,7 @@ priv fn sentence(text: str) -> str {
 /// Everything that is to be stored, or what is missing.
 priv fn to_save(h: Home, id: str) -> Saved fails { zap.core.Problem } {
     if h.found.project is .Some(p) { return Saved { id: id.clone(), project: p.clone(), items: h.found.ready.clone() } }
-    let project = zap.core.make_project(name_of(h), h.task, h.multi, h.transcribe, h.labels, h.items)?
+    let project = zap.core.make_project(name_of(h), h.task, h.wants, h.labels, h.items)?
     Saved { id: id.clone(), project, items: [zap.core.Loaded { item: i.clone() } for i in h.items] }
 }
 
@@ -223,8 +223,9 @@ fn on_home(mut s: State, move msg: HomeMsg, mut c: web.Cmds<Msg>) {
         },
         .Column(name) => { h.found.column = move name; h.items = h.found.items(); h.problem = "" },
         .Task(t) => { h.task = t; h.problem = "" },
-        .Multi(on) => h.multi = on,
-        .Transcribe(on) => h.transcribe = on,
+        .Multi(on) => h.wants.multi = on,
+        .Transcribe(on) => h.wants.transcribe = on,
+        .AutoNext(on) => h.wants.auto_next = on,
         .Labels(text) => { h.labels = move text; h.problem = "" },
         .Begin => {
             if h.step != .Ask || h.busy { c.skip_draw(); return }
@@ -467,8 +468,9 @@ priv fn draw_ask(mut v: web.View<Msg>, h: Home) {
             }
         }
         v.p(class: "field-hint", id: "labels-hint") { v => v.text(hint_for(h.task)) }
-        if h.task == .Classify { draw_tick(mut v, "multi", "An item can have several labels", h.multi) { on => .Home(.Multi(on)) } }
-        if kinds.clips > 0u64 { draw_tick(mut v, "transcribe", "Also type what is said", h.transcribe) { on => .Home(.Transcribe(on)) } }
+        if h.task == .Classify { draw_tick(mut v, "multi", "An item can have several labels", h.wants.multi) { on => .Home(.Multi(on)) } }
+        if kinds.clips > 0u64 { draw_tick(mut v, "transcribe", "Also type what is said", h.wants.transcribe) { on => .Home(.Transcribe(on)) } }
+        if zap.core.can_go_on(h.task, h.wants, kinds.clips > 0u64) { draw_tick(mut v, "auto-next", "Go to the next item as soon as I choose a label", h.wants.auto_next) { on => .Home(.AutoNext(on)) } }
     }
     draw_problem(mut v, h)
     v.div(class: "buttons") { v =>
@@ -564,7 +566,7 @@ fn draw_sheet(s: State, mut v: web.View<Msg>) {
                 plain_button(mut v, "close", "action", .Sheet(false), false) { v => cap(mut v, "Escape"); v.text("Close") }
             }
             let left = s.session.len() - t.done
-            v.p { v => v.text(if t.done == 0u64 { "No item is finished yet. Accept one with Enter first." } else { "${counted(t.done, "finished item")}.${if left > 0u64 { " ${left} not finished, so left out." } else { "" }}" }) }
+            v.p { v => v.text(if t.done == 0u64 { "No item is finished yet. Confirm one with Enter first." } else { "${counted(t.done, "finished item")}.${if left > 0u64 { " ${left} not finished, so left out." } else { "" }}" }) }
             plain_button(mut v, "csv", "label", .Save(.Csv), t.done == 0u64) { v => cap(mut v, "1", false, true); v.span { v => v.text("CSV, for spreadsheets") } }
             plain_button(mut v, "jsonl", "label", .Save(.Jsonl), t.done == 0u64) { v => cap(mut v, "2", false, true); v.span { v => v.text("JSONL, for programs") } }
             if draws_boxes(s) { plain_button(mut v, "coco", "label", .Save(.Coco), t.done == 0u64) { v => cap(mut v, "3", false, true); v.span { v => v.text("COCO, for training on boxes") } } }

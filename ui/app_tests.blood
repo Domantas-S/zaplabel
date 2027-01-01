@@ -112,7 +112,7 @@ test "the next picture is drawn ahead, but not in the frame that shows a new one
     assert ahead == [2u64]
 }
 
-test "a missing picture can be tried again, skipped or flagged" {
+test "a missing picture can be tried again, flagged or passed" {
     let s = init(start(2u64, true))
     let c = web.Cmds.new<Msg>()
     settle(mut s, mut c)
@@ -121,8 +121,9 @@ test "a missing picture can be tried again, skipped or flagged" {
     on(mut s, .Do(.Retry), mut c)
     assert !s.pictures[0].failed && s.pictures[0].tries == 1u64
     on(mut s, .Do(.Flag), mut c)
-    on(mut s, .Do(.Skip), mut c)
-    assert s.session.marks == std.bytes.of_str("S.")
+    // Enter goes on, but nobody can confirm a picture they have not seen.
+    on(mut s, .Do(.Accept), mut c)
+    assert s.session.marks == std.bytes.of_str("!.") && s.session.at == 1u64 && s.hint.contains("not confirmed")
 }
 
 test "the next page is asked for before it is needed" {
@@ -143,7 +144,7 @@ test "keys do nothing behind the hotkey list" {
     let c = web.Cmds.new<Msg>()
     on(mut s, .Do(.Help), mut c)
     on(mut s, .Choose(0u64), mut c)
-    on(mut s, .Do(.Skip), mut c)
+    on(mut s, .Do(.Accept), mut c)
     assert s.queue.is_empty() && s.session.at == 0u64
     on(mut s, .Do(.Close), mut c)
     assert !s.help

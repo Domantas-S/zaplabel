@@ -155,6 +155,48 @@ fn test_own(mut t: Tab, s: Server, profile: str, shots: str)
     t.wait("Suggested by topic-model-2")?
     t.key("Enter")?
     t.wait("2 / 8")?
+    start_over(mut t, s)?
+
+    // One key per item.
+    t.pick("#pick", [csv.clone()])?
+    t.wait("4 texts")?
+    let at = t.place(".choice + .choice")?
+    t.click((at[0] + 10.0).to_u64(), (at[1] + at[3] / 2.0).to_u64())?
+    t.focus("#labels")?
+    begin(mut t, "Question, Complaint")?
+    t.key("1")?
+    t.wait("2 / 4")?
+    t.key("2")?
+    t.wait("3 / 4")?
+    t.key("z")?
+    t.wait("2 / 4")?
+    t.key("1")?
+    t.wait("3 / 4")?
+    t.key("Enter")?
+    t.wait("4 / 4")?
+    come_back(mut t, s)?
+    t.wait("3 of 4 items finished")?
+    start_over(mut t, s)?
+
+    // Several labels, or none.
+    t.pick("#pick", [csv.clone()])?
+    t.wait("4 texts")?
+    let several = t.place(".choice")?
+    t.click((several[0] + 10.0).to_u64(), (several[1] + several[3] / 2.0).to_u64())?
+    t.wait_gone("as soon as I choose a label")?
+    t.focus("#labels")?
+    begin(mut t, "Question, Complaint")?
+    t.key("1")?
+    t.key("2")?
+    t.key("Enter")?
+    t.wait("2 / 4")?
+    t.key("Enter")?
+    t.wait("3 / 4")?
+    t.key("j")?
+    t.wait("Confirmed with no label")?
+    t.shot("${shots}/own-none.png")?
+    come_back(mut t, s)?
+    t.wait("2 of 4 items finished")?
 }
 
 fn test_own_media(mut t: Tab, s: Server, shots: str)

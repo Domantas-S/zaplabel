@@ -10,7 +10,6 @@ pub struct Keys {
     pub next: str = "k"
     pub previous: str = "j"
     pub undo: str = "z"
-    pub skip: str = "x"
     pub flag: str = "f"
     pub retry: str = "r"
     /// For spans and boxes.
@@ -33,10 +32,13 @@ pub struct Keys {
     pub set_end: str = "o"
     pub help: str = "?"
     pub close: str = "Escape"
+    /// Not used any more. Older projects may still have it, and must still open.
+    @std.Json(omit_empty)
+    pub skip: str = ""
 }
 
 @derive(Copy, Eq, Show)
-pub enum Action { Accept, Next, Previous, Undo, Skip, Flag, Retry, NextMark, Delete, Characters, NewBox, ZoomIn, ZoomOut, Play, Loop, Write, SetStart, SetEnd, Help, Close }
+pub enum Action { Accept, Next, Previous, Undo, Flag, Retry, NextMark, Delete, Characters, NewBox, ZoomIn, ZoomOut, Play, Loop, Write, SetStart, SetEnd, Help, Close }
 
 @derive(Eq, Show)
 pub struct Hotkey {
@@ -50,11 +52,10 @@ pub struct Hotkey {
 pub fn Keys.table(k: Keys, p: Project) -> Vec<Hotkey> {
     let task = p.task
     let t: Vec<Hotkey> = [
-        Hotkey { action: .Accept, key: k.accept.clone(), what: "Accept and go to the next item" },
-        Hotkey { action: .Previous, key: k.previous.clone(), what: "Previous item" },
-        Hotkey { action: .Next, key: k.next.clone(), what: "Next item" },
+        Hotkey { action: .Accept, key: k.accept.clone(), what: "Confirm the labels, or none, and go on" },
+        Hotkey { action: .Previous, key: k.previous.clone(), what: "Back, without confirming" },
+        Hotkey { action: .Next, key: k.next.clone(), what: "Skip ahead, without confirming" },
         Hotkey { action: .Undo, key: k.undo.clone(), what: "Undo" },
-        Hotkey { action: .Skip, key: k.skip.clone(), what: "Skip" },
         Hotkey { action: .Flag, key: k.flag.clone(), what: "Flag for review, or remove the flag" },
         Hotkey { action: .Retry, key: k.retry.clone(), what: "Try again after an error" },
         Hotkey { action: .Help, key: k.help.clone(), what: "Show or hide this list" },

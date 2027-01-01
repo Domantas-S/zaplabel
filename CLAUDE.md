@@ -78,4 +78,4 @@ Approved in step 2: [Zaplabel labelling screens](https://claude.ai/artifact/6Hgm
 - **Corners:** 10 px buttons and label rows, 6 px keycaps and segments, 4 px pictures, 14 px dialogs.
 - **Suggestions (added in step 7, not in the approved screens):** a line above the labels says where they came from. A label that is suggested but not accepted has a dashed outline.
 - **Website (added in step 9, not in the approved screens):** the first page is for the visitor's own files, with "Try a demo" second. The demo page has one card per example. Styles are in `site/start.css`. With own files, `E Your data` and `D Download` sit next to `? Keys`. In an example, the status says that labels stay in the tab, and `E Examples` sits next to `? Keys`.
-- **Progress strip:** one cell per item. Current is tall ink, done is muted, to do is a low cell, flagged is yellow with an ink edge, skipped is hollow, unsaved is red.
+- **Progress strip:** one cell per item. Current is tall ink, done is muted, to do is a low cell, flagged is yellow with an ink edge, unsaved is red.

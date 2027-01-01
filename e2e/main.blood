@@ -231,13 +231,23 @@ priv fn test_keys(mut t: Tab, s: Server, shots: str)
 {
     let url = "http://127.0.0.1:${s.port}/"
     t.wait("All saved")?
-    t.key("Enter")?
-    t.wait("Choose a label first")?
-    t.key("3")?
-    t.wait("aria-pressed=\"true\"")?
+    // No label is an answer too.
     t.key("Enter")?
     t.wait("2 / 100")?
-    t.key("x")?
+    t.key("j")?
+    t.wait("Confirmed with no label")?
+    t.key("z")?
+    t.wait_gone("Confirmed with no label")?
+    t.key("3")?
+    t.wait("aria-pressed=\"true\"")?
+    // Skipping ahead confirms nothing, and says so.
+    t.key("k")?
+    t.wait("Item 1 has labels that are not confirmed")?
+    t.key("j")?
+    t.wait("1 / 100")?
+    t.key("Enter")?
+    t.wait("2 / 100")?
+    t.key("Enter")?
     t.wait("3 / 100")?
     t.key("f")?
     t.wait("Unflag")?
@@ -246,13 +256,13 @@ priv fn test_keys(mut t: Tab, s: Server, shots: str)
     t.wait("5 / 100")?
     t.key("j")?
     t.wait("4 / 100")?
-    // Undo takes back the flag and goes to its item, then takes back the skip.
+    // Undo takes back the flag and goes to its item, then opens the one before it again.
     t.key("z")?
     t.wait("3 / 100")?
     t.wait_gone("Unflag")?
     t.key("z")?
     t.wait("2 / 100")?
-    t.key("x")?
+    t.key("Enter")?
     t.key("f")?
     t.key("1")?
     t.wait("aria-pressed=\"true\"")?
@@ -262,7 +272,7 @@ priv fn test_keys(mut t: Tab, s: Server, shots: str)
     t.wait("Every item")?
     t.shot("${shots}/keys.png")?
     t.shot("${shots}/keys-dark.png", "dark")?
-    t.key("x")?
+    t.key("Enter")?
     t.key("Escape")?
     t.wait_gone("Every item")?
     // Clicking a label must not leave it focused, or Enter would press it again.
@@ -276,17 +286,17 @@ priv fn test_keys(mut t: Tab, s: Server, shots: str)
     t.wait("4 / 100")?
     let log = read_log(s.data)?
     expect(labels_of(log, "msg-001") == "Returns", "msg-001: ${labels_of(log, "msg-001")}")?
-    expect(log.state("msg-002").status == .Skipped, "msg-002 is not skipped")?
+    expect(log.state("msg-002").status == .Done && log.state("msg-002").annotations.is_empty(), "msg-002 is not confirmed without a label")?
     expect(log.state("msg-003").status == .Done && log.state("msg-003").flagged, "msg-003 is not done and flagged")?
-    // Keys pressed before an item has loaded are ignored, and this is faster than anyone can read.
+    // An item that has not loaded cannot be confirmed, and this is faster than anyone can read.
     for _i in 0..97u64 {
         t.wait_gone("Loading this item")?
-        t.key("x")?
+        t.key("Enter")?
     }
     t.wait("What next")?
     t.wait("Every label is saved")?
     let after = read_log(s.data)?
-    expect(count(after, .Skipped) == 98u64, "${count(after, .Skipped)} of 98 skips were saved")?
+    expect(count(after, .Done) == 100u64, "${count(after, .Done)} of 100 items were saved")?
     t.shot("${shots}/end.png")?
     t.key("1")?
     t.wait("Going through flagged items")?
@@ -321,8 +331,10 @@ priv fn test_missing(mut t: Tab, s: Server, shots: str)
     t.key("Enter")?
     t.wait("This picture cannot be shown")?
     t.shot("${shots}/damaged.png")?
-    t.key("x")?
+    // Enter always goes on, but does not confirm what nobody has seen.
+    t.key("Enter")?
     t.wait("3 / 100")?
+    t.wait("so it is not confirmed")?
     t.wait_gone("Loading the picture")?
     t.key("2")?
     t.wait("aria-pressed=\"true\"")?
@@ -331,7 +343,7 @@ priv fn test_missing(mut t: Tab, s: Server, shots: str)
     wait_saved(mut t)?
     let log = read_log(s.data)?
     expect(labels_of(log, "pictures/001.jpg") == "Red", "picture 1 was labelled while it was missing")?
-    expect(log.state("pictures/002.jpg").status == .Skipped, "picture 2 is not skipped")?
+    expect(log.state("pictures/002.jpg").status == .Open, "picture 2 was confirmed without being seen")?
     expect(labels_of(log, "pictures/003.jpg") == "Blue", "picture 3: ${labels_of(log, "pictures/003.jpg")}")?
 }
 

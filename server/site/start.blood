@@ -10,7 +10,7 @@ pub struct Example {
 }
 
 pub const EXAMPLES: [Example; 6] = [
-    Example { folder: "messages", title: "Sort customer messages", text: "Choose what each message is about. Flag the odd ones, or skip them and come back.", keys: [("1", "label"), ("Enter", "next"), ("F", "flag")] },
+    Example { folder: "messages", title: "Sort customer messages", text: "Choose what each message is about. Flag the odd ones, and come back to them at the end.", keys: [("1", "label"), ("Enter", "confirm"), ("F", "flag")] },
     Example { folder: "suggestions", title: "Check a model's answers", text: "A model has labelled these already. Accept what it got right and correct the rest.", keys: [("Enter", "accept"), ("1", "correct"), ("Z", "undo")] },
     Example { folder: "interviews", title: "Mark names in a text", text: "Mark people, places, groups and dates, in English, Arabic, Chinese and Japanese.", keys: [("→", "move"), ("Shift →", "select"), ("1", "label")] },
     Example { folder: "street", title: "Draw boxes on photos", text: "Box the cars, bicycles, people and trams. Zoom in to place an edge to the pixel.", keys: [("N", "new box"), ("1", "label"), ("+", "zoom")] },

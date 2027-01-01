@@ -102,7 +102,7 @@ A project config lists the primitives in use, their labels, and the hotkey for e
 **Input:** a folder with a `zaplabel.json`:
 
 ```json
-{"name":"support-messages","items":"items.jsonl","question":"Topic","multi":false,"labels":[{"name":"Billing"},{"name":"Delivery","key":"d"}],"keys":{"skip":"s"}}
+{"name":"support-messages","items":"items.jsonl","question":"Topic","multi":false,"labels":[{"name":"Billing"},{"name":"Delivery","key":"d"}],"keys":{"flag":"g"}}
 ```
 
 - `task` is `classify` (the default) for labels on the whole item, `spans` for marks in a text, `boxes` for boxes on pictures, or `segments` for stretches of a sound or video.
@@ -118,7 +118,7 @@ A project config lists the primitives in use, their labels, and the hotkey for e
 {"event_id":"c1f0...","type":"save","item_id":"doc-42","time":"2026-12-31T10:00:00Z","status":"done","flagged":false,"annotations":[{"kind":"choice","label":"Billing"}]}
 ```
 
-`type` says what the user did: `draft`, `save`, `skip`, `flag`, `unflag` or `undo`. `status` is `open`, `done` or `skipped`. A draft is a label that was chosen but not accepted yet. A span looks like this:
+`type` says what the user did: `draft`, `save`, `flag`, `unflag` or `undo`. `status` is `open` or `done`. A draft is a label that was chosen but not confirmed yet. Older files also have `skip` and `skipped`, which count as open. A span looks like this:
 
 ```json
 {"kind":"span","label":"Person","start":0,"end":13,"quote":"Zoë Lindqvist"}
@@ -147,7 +147,7 @@ Every event of an item that started from a suggestion has it under `suggested`, 
 
 Rules:
 
-- The latest event for an item wins, because each one holds the item's whole state. Undo, skip and flag are events too. Never edit or delete old lines.
+- The latest event for an item wins, because each one holds the item's whole state. Undo and flag are events too. Never edit or delete old lines.
 - The browser creates `event_id`. The server ignores an ID it has already stored, so a retry is safe.
 - On startup, rebuild state from the file. If the last line is incomplete after a crash, report it and carry on without it.
 - Text offsets are Unicode code points, start inclusive and end exclusive, stored with the quoted text. Blood strings are UTF-8 bytes, so convert in one place in `core/` and test with emoji and accented text.
@@ -166,12 +166,11 @@ Rules:
 | Key | Action |
 |---|---|
 | `1`-`9` | Apply or arm a label |
-| `Enter` | Accept and go to next |
-| `J` / `K` | Previous / next item |
+| `Enter` | Confirm what is chosen, whether no label, one or several, and go to the next item |
+| `J` / `K` | Back / skip ahead, without confirming |
 | Arrows | Act inside the item: move the word cursor, nudge a box, step through media |
 | `Shift` + arrows | Extend the text selection, resize a box, or step by 0.04 s |
 | `Z` | Undo |
-| `X` | Skip |
 | `F` | Flag for review |
 | `Space` | Play or pause media |
 | `Tab` | Next region or span; with `Shift`, the previous one |
@@ -188,7 +187,11 @@ Rules:
 | `Esc` | Stop typing, or close the overlay |
 | `?` | Show all hotkeys |
 
-For audio and video, a label key starts a segment and the same key ends it. On the finished screen, `1` reviews flagged items, `2` goes to skipped ones and `3` to unfinished ones. `Esc` stops that.
+For audio and video, a label key starts a segment and the same key ends it. On the finished screen, `1` reviews flagged items and `2` goes to unfinished ones. `Esc` stops that.
+
+`Enter` always goes on, with two exceptions: a box without a label and a moment without an end, which would be lost. An item that was not on screen yet, or cannot be shown, stays unfinished. `J` and `K` say so when they leave labels unconfirmed.
+
+With `auto_next`, choosing a label also confirms it and goes on. This only works with one label per item and nothing to type. `E` in a demo example asks before it forgets labels.
 
 Single-key hotkeys are off while a text field has focus. Users can remap keys in the project config.
 
@@ -288,7 +291,7 @@ Not drawn: the character mode for text spans (step 4), and polygons and keypoint
 
 ### 3. Classification
 
-Text and image items, single and multi-label. Includes preloading, background saves, undo, skip, flag, resume where you left off, and the hotkey overlay.
+Text and image items, single and multi-label. Includes preloading, background saves, undo, flag, resume where you left off, and the hotkey overlay.
 
 **Done when:** 100 fixture items can be labelled without touching the mouse, and the speed target is met.
 
@@ -387,7 +390,7 @@ Suggestions:
 Export, with `zaplabel export FOLDER FILE`:
 
 - The name decides the format: `.jsonl`, `.csv`, or `.json` for COCO, which is for boxes only.
-- It holds finished items only. Skipped and unfinished ones are counted in the message, together with how many suggestions were accepted or changed.
+- It holds finished items only. Unfinished ones are counted in the message, together with how many suggestions were accepted or changed.
 - It never overwrites a file, so it cannot damage `labels.jsonl`. It can run while the app is open.
 - JSONL has one line per item, with the suggestion and whether it was `changed`. CSV has one row per mark, and one without a label for a finished item that has none.
 - COCO leaves out flags and suggestions. It has no polygons or keypoints, as those are postponed. Picture sizes come from the files, for PNG and JPEG only; other kinds are listed without a size.

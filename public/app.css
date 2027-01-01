@@ -38,7 +38,6 @@ button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .strip { display: flex; align-items: flex-end; gap: 2px; height: 14px; }
 .cell { flex: 1; height: 4px; background: var(--cell); }
 .cell.done { height: 8px; background: var(--muted); }
-.cell.skipped { height: 8px; background: none; border: 1.5px solid var(--muted); }
 .cell.flagged { height: 10px; background: var(--key); border: 1px solid var(--ink); }
 .cell.unsaved { height: 12px; background: var(--bad); }
 .cell.now { height: 14px; background: var(--ink); }
@@ -96,6 +95,7 @@ article.spans { max-width: 760px; font-size: 23px; line-height: 2.15; user-selec
   display: flex; flex-direction: column; gap: 8px; padding: 16px 16px 20px; border-left: 1px solid var(--line);
 }
 .rail h2 { padding: 0 12px; font: 600 13px/1.4 var(--sans); color: var(--muted); }
+.nothing { padding: 4px 12px; color: var(--muted); font-weight: 500; }
 .label {
   display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 12px;
   border: 2px solid transparent; border-radius: 10px; background: none; font-size: 16px; font-weight: 500; line-height: 1.3; text-align: left;
@@ -124,6 +124,8 @@ button:disabled { color: var(--muted); cursor: default; }
 }
 @media (hover: hover) { .label:enabled:hover, .mark:hover, .action:hover { background: var(--surface); } }
 .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: auto; padding-top: 16px; border-top: 1px solid var(--line); }
+/* Confirming is the main action, so it has a row of its own. The end screen has only two actions. */
+.actions .action:first-child:not(:nth-last-child(2)) { grid-column: 1 / -1; }
 
 /* Pictures. The coming ones are in the page already: hidden, or drawn behind the cover. */
 .stage { position: relative; isolation: isolate; width: 100%; pointer-events: none; height: calc(100vh - var(--top) - 48px); grid-area: 1 / 1 / 4 / 2; }
@@ -254,3 +256,8 @@ main:has(.clip) .alarm-room { position: sticky; bottom: 16px; grid-area: 1 / 1 /
   .rail { position: static; flex: none; height: auto; border-left: 0; border-top: 1px solid var(--line); }
   .stage { height: 60vh; }
 }
+/* Small dialogs: downloading, and leaving the demo. */
+.sheet { max-width: 480px; }
+.sheet p { margin-bottom: 16px; font-size: 16px; }
+.sheet .label { width: 100%; margin-top: 8px; }
+.sheet .label:disabled { opacity: .5; cursor: default; }

@@ -35,7 +35,7 @@ On a Mac, the system blocks programs from unknown makers. If you trust this one,
 
 To build it yourself, see [Development](#development).
 
-Go to <http://127.0.0.1:8545>. Press a number to choose a label and `Enter` to go on. `?` shows every key.
+Go to <http://127.0.0.1:8545>. Press a number to choose a label, and `Enter` to confirm and go on. Confirming without a label is fine too. `J` and `K` go back and ahead without confirming. `?` shows every key.
 
 To try marking text, open `samples/interviews`. Move with `←` and `→`, hold `Shift` to select more, and press a number to mark it. `C` switches to single characters, for languages without spaces.
 
@@ -77,10 +77,11 @@ Put a `zaplabel.json` in the folder with your files:
 | `task` | Leave it out to label whole items. Use `"spans"` to mark parts of a text, `"boxes"` to draw boxes on images, or `"segments"` to mark stretches of a sound or video. |
 | `transcribe` | `true` to type what is said in each segment, or in the whole clip |
 | `multi` | `true` if an item can have several labels |
+| `auto_next` | `true` to confirm a label and go on as soon as you choose it. Only with one label per item and nothing to type. |
 | `question` | Heading above the labels |
 | `items` | A JSONL or CSV file listing the items. Leave it out to label every image, sound, video and `.txt` file in the folder. |
 | `suggestions` | A JSONL file with a model's suggestions, see below |
-| `keys` | Other hotkeys: `accept`, `next`, `previous`, `undo`, `skip`, `flag`, `retry`, `next_mark`, `delete`, `characters`, `new_box`, `zoom_in`, `zoom_out`, `play`, `loops`, `write`, `set_start`, `set_end`, `help`, `close` |
+| `keys` | Other hotkeys: `accept`, `next`, `previous`, `undo`, `flag`, `retry`, `next_mark`, `delete`, `characters`, `new_box`, `zoom_in`, `zoom_out`, `play`, `loops`, `write`, `set_start`, `set_end`, `help`, `close` |
 
 Each row of an `items` file has an `id`, and a `text`, or the path of an `image`, `audio` or `video` file inside the folder:
 

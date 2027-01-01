@@ -39,7 +39,7 @@ priv fn unsaved_in(s: State, cell: u64, span: u64) -> bool {
 priv fn draw_strip(s: State, mut v: web.View<Msg>) {
     let (span, cells) = zap.core.strip_marks(s.session.marks, STRIP_CELLS)
     let t = s.session.totals()
-    let label = "${t.done + t.skipped} of ${s.session.len()} items finished"
+    let label = "${t.done} of ${s.session.len()} items finished"
     v.div(class: "strip", role: "img", label: label) { v =>
         for i in 0..cells.len() {
             let m = cells[i]
@@ -50,8 +50,6 @@ priv fn draw_strip(s: State, mut v: web.View<Msg>) {
                     v.class("unsaved")
                 } else if zap.core.is_flagged(m) {
                     v.class("flagged")
-                } else if zap.core.is_skipped(m) {
-                    v.class("skipped")
                 } else if zap.core.is_done(m) {
                     v.class("done")
                 }
@@ -75,7 +73,7 @@ priv fn draw_status(s: State, mut v: web.View<Msg>) {
             v.class("hint")
             v.text(s.hint)
         } else if s.session.only != .All {
-            let what = match s.session.only { .Flagged => "flagged", .Skipped => "skipped", _ => "unfinished" }
+            let what = if s.session.only == .Flagged { "flagged" } else { "unfinished" }
             v.text("Going through ${what} items. ")
             cap(mut v, s.session.project.keys.close)
             v.text(" stops")
@@ -136,16 +134,16 @@ priv fn draw_pictures(s: State, mut v: web.View<Msg>) {
         let .Some(l) = s.session.now() else { return }
         if picture(s, s.session.at) is .Some(p) && p.failed {
             let why = if s.own {
-                "The file may be damaged, or this browser may no longer have it. Skip this item, or go back to your data and choose the files again."
+                "The file may be damaged, or this browser may no longer have it. Go on to the next item, or go back to your data and choose the files again."
             } else if p.found {
-                "The file is in the dataset folder, but the browser cannot show it. It may be damaged. Replace it and try again, or skip this item."
+                "The file is in the dataset folder, but the browser cannot show it. It may be damaged. Replace it and try again, or go on to the next item."
             } else {
-                "The file could not be opened. Put it back in the dataset folder and try again, or skip this item and carry on."
+                "The file could not be opened. Put it back in the dataset folder and try again, or go on to the next item."
             }
             let title = if p.found { "This picture cannot be shown" } else { "This picture is missing" }
             draw_notice(mut v, title, l.item.image, why, true) { v =>
                 action_button(mut v, s, .Retry, "Try again")
-                action_button(mut v, s, .Skip, "Skip")
+                action_button(mut v, s, .Next, "Skip")
                 action_button(mut v, s, .Flag, "Flag")
             }
         } else if !visible(s) {
@@ -383,15 +381,27 @@ priv fn draw_demo_end(s: State, done: u64, mut v: web.View<Msg>) {
     v.el("pre") { v => v.attr("tabindex", "0"); v.text(zap.core.to_jsonl(all)) }
 }
 
+priv fn draw_leaving(mut v: web.View<Msg>) {
+    v.div(class: "scrim", key: "leaving") { v =>
+        v.div(class: "keys sheet", role: "dialog", label: "Leave this example") { v =>
+            v.attr("aria-modal", "true")
+            v.div(class: "keys-top") { v => v.h2 { v => v.text("Leave this example?") } }
+            v.p { v => v.text("The labels you made here will be gone.") }
+            plain_button(mut v, "leave-now", "label", .Leave, false) { v => cap(mut v, "y", false, true); v.span { v => v.text("Leave") } }
+            plain_button(mut v, "stay", "label", .Stay, false) { v => cap(mut v, "Escape", false, true); v.span { v => v.text("Stay") } }
+        }
+    }
+}
+
 priv fn draw_end(s: State, mut v: web.View<Msg>) {
     let t = s.session.totals()
     v.div(class: "end") { v =>
         v.h2 { v =>
-            v.text(if t.open == 0u64 { "All ${items(s.session.len())} are done" } else { "${items(t.open)} left to label" })
+            v.text(if t.open == 0u64 { "All ${items(s.session.len())} are done" } else { "${items(t.open)} not finished" })
         }
         v.dl { v =>
-            v.div { v => v.dt { v => v.text("labelled") }; v.dd { v => v.text("${t.done}") } }
-            v.div { v => v.dt { v => v.text("skipped") }; v.dd { v => v.text("${t.skipped}") } }
+            v.div { v => v.dt { v => v.text("finished") }; v.dd { v => v.text("${t.done}") } }
+            v.div { v => v.dt { v => v.text("unfinished") }; v.dd { v => v.text("${t.open}") } }
             v.div { v => v.dt { v => v.text("flagged for review") }; v.dd { v => v.text("${t.flagged}") } }
         }
         if !s.demo.is_empty() { draw_demo_end(s, t.done, mut v); return }
@@ -458,8 +468,6 @@ priv fn draw_suggested(s: State, mut v: web.View<Msg>) {
             v.text("Suggested by ${who}. ")
             cap(mut v, s.session.project.keys.accept)
             v.text(" accepts")
-        } else if l.state.status == .Skipped {
-            v.text("Skipped")
         } else if zap.core.same_marks(l.state.annotations, g.annotations) {
             v.text("Accepted as suggested by ${who}")
         } else {
@@ -481,8 +489,7 @@ priv fn draw_rail(s: State, mut v: web.View<Msg>) {
             let t = s.session.totals()
             v.h2 { v => v.text("What next") }
             draw_review(mut v, "1", "Review flagged", .Flagged, t.flagged)
-            draw_review(mut v, "2", "Go to skipped", .Skipped, t.skipped)
-            draw_review(mut v, "3", "Go to unfinished", .Open, t.open)
+            draw_review(mut v, "2", "Go to unfinished", .Open, t.open)
             v.div(class: "actions") { v =>
                 action_button(mut v, s, .Previous, "Back")
                 action_button(mut v, s, .Undo, "Undo")
@@ -498,11 +505,16 @@ priv fn draw_rail(s: State, mut v: web.View<Msg>) {
         }
         if !project.suggestions.is_empty() { draw_suggested(s, mut v) }
         for i in 0..project.labels.len() { draw_label(s, mut v, i, off) }
+        // Otherwise an item without labels looks the same whether it is confirmed or not.
+        if s.session.now() is .Some(l) && l.state.status == .Done && l.state.annotations.is_empty() {
+            v.p(class: "nothing") { v => v.text(if project.task == .Classify { "Confirmed with no label" } else { "Confirmed with nothing marked" }) }
+        }
         if project.task != .Classify { draw_marks(s, mut v) }
         v.div(class: "actions") { v =>
-            action_button(mut v, s, .Accept, "Next")
+            action_button(mut v, s, .Accept, "Confirm and go on")
+            action_button(mut v, s, .Previous, "Back")
+            action_button(mut v, s, .Next, "Skip")
             action_button(mut v, s, .Undo, "Undo")
-            action_button(mut v, s, .Skip, "Skip")
             let flagged = zap.core.is_flagged(s.session.marks[s.session.at])
             action_button(mut v, s, .Flag, if flagged { "Unflag" } else { "Flag" })
             if boxes {
@@ -560,13 +572,13 @@ priv fn draw_help(s: State, mut v: web.View<Msg>) {
                     }
                     v.h3 { v => v.text("At the end") }
                     v.dl { v =>
-                        for r in [("1", "Review flagged items"), ("2", "Go to skipped items"), ("3", "Go to unfinished items")] {
+                        for r in [("1", "Review flagged items"), ("2", "Go to unfinished items")] {
                             draw_help_row(mut v, [r.0.clone()], r.1)
                         }
                     }
                 }
                 v.section { v =>
-                    if !s.session.project.labels.is_empty() { v.h3 { v => v.text("Labels") } }
+                    if !s.session.project.labels.is_empty() { v.h3 { v => v.text(if s.session.project.auto_next { "Labels, which confirm and go on" } else { "Labels" }) } }
                     v.dl { v =>
                         for l in s.session.project.labels { draw_help_row(mut v, [l.key.clone()], l.name) }
                     }
@@ -657,6 +669,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
         }
         if s.help { draw_help(s, mut v) }
         if s.sheet { draw_sheet(s, mut v) }
+        if s.leaving { draw_leaving(mut v) }
         if s.dev { draw_speed(s, mut v) }
     }
 }

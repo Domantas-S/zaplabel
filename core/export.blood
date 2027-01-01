@@ -14,7 +14,6 @@ pub fn format_of(path: str) -> Option<Format> {
 @derive(Copy, Eq, Show)
 pub struct Tally {
     pub done: u64 = 0u64
-    pub skipped: u64 = 0u64
     pub open: u64 = 0u64
     /// Finished items that had a suggestion: accepted as it was, or changed.
     pub agreed: u64 = 0u64
@@ -29,8 +28,7 @@ pub fn tally(all: [Loaded]) -> Tally {
                 t.done += 1u64
                 if l.suggested is .Some(g) { if same_marks(l.state.annotations, g.annotations) { t.agreed += 1u64 } else { t.changed += 1u64 } }
             },
-            .Skipped => t.skipped += 1u64,
-            .Open => t.open += 1u64,
+            _ => t.open += 1u64,
         }
     }
     t

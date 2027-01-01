@@ -23,32 +23,28 @@ pub struct Start {
     pub items: Vec<Loaded> = []
 }
 
-/// `.` open, `d` done, `s` skipped. A capital, or `!` for open, means flagged.
+/// `.` open, `d` done. A capital, or `!` for open, means flagged.
 pub fn mark_of(s: ItemState) -> u8 {
     match (s.status, s.flagged) {
-        (.Open, false) => '.',
-        (.Open, true) => '!',
         (.Done, false) => 'd',
         (.Done, true) => 'D',
-        (.Skipped, false) => 's',
-        (.Skipped, true) => 'S',
+        (_, false) => '.',
+        (_, true) => '!',
     }
 }
 
 pub fn is_open(mark: u8) -> bool { mark == '.' || mark == '!' }
 pub fn is_done(mark: u8) -> bool { mark == 'd' || mark == 'D' }
-pub fn is_skipped(mark: u8) -> bool { mark == 's' || mark == 'S' }
-pub fn is_flagged(mark: u8) -> bool { mark == '!' || mark == 'D' || mark == 'S' }
+pub fn is_flagged(mark: u8) -> bool { mark == '!' || mark == 'D' }
 
 /// Which items moving goes through.
 @derive(Copy, Eq, Show, std.Json)
-pub enum Only { All, Flagged, Skipped, Open }
+pub enum Only { All, Flagged, Open }
 
 priv fn Only.wants(o: Only, mark: u8) -> bool {
     match o {
         .All => true,
         .Flagged => is_flagged(mark),
-        .Skipped => is_skipped(mark),
         .Open => is_open(mark),
     }
 }
@@ -71,7 +67,6 @@ pub struct Session {
 @derive(Copy, Eq, Show)
 pub struct Totals {
     pub done: u64 = 0u64
-    pub skipped: u64 = 0u64
     pub flagged: u64 = 0u64
     pub open: u64 = 0u64
 }
@@ -106,7 +101,7 @@ pub fn Session.totals(s: Session) -> Totals {
     let t = Totals {}
     for i in 0..s.marks.len() {
         let m = s.marks[i]
-        if is_done(m) { t.done += 1u64 } else if is_skipped(m) { t.skipped += 1u64 } else { t.open += 1u64 }
+        if is_done(m) { t.done += 1u64 } else { t.open += 1u64 }
         if is_flagged(m) { t.flagged += 1u64 }
     }
     t
@@ -186,7 +181,8 @@ pub fn Session.choose(mut s: Session, i: u64) -> Option<Event> {
     } else if !had {
         marks.push(Annotation { kind: "choice", label: move name })
     }
-    let done = l.state.status == .Done && (multi || !marks.is_empty())
+    // An item can be finished without any label, so changing a finished one never opens it again.
+    let done = l.state.status == .Done
     for w in move words { marks.push(move w) }
     let state = ItemState {
         status: if done { .Done } else { .Open },
@@ -196,19 +192,8 @@ pub fn Session.choose(mut s: Session, i: u64) -> Option<Event> {
     change(mut s, if done { "save" } else { "draft" }, move state)
 }
 
-/// Whether the current item can be accepted as it is. With one label per item, it needs that label. A text
-/// or picture can have nothing to mark.
-pub fn Session.can_accept(s: Session) -> bool {
-    let .Some(l) = s.now() else { return false }
-    if s.project.multi && !s.project.labels.is_empty() || s.project.task != .Classify { return true }
-    // Without labels, the task is only to type what is said.
-    if s.project.labels.is_empty() { return !words_of(l.state.annotations, .None).is_empty() }
-    for a in l.state.annotations { if a.kind == "choice" { return true } }
-    false
-}
-
+/// Confirms the current item as it is, with no label, one or several, and goes on.
 pub fn Session.accept(mut s: Session) -> Option<Event> {
-    if !s.can_accept() { return .None }
     let .Some(l) = s.now() else { return .None }
     let state = ItemState { status: .Done, flagged: l.state.flagged, annotations: l.state.annotations.clone() }
     let e = change(mut s, "save", move state)
@@ -216,12 +201,23 @@ pub fn Session.accept(mut s: Session) -> Option<Event> {
     e
 }
 
-pub fn Session.skip(mut s: Session) -> Option<Event> {
+/// For projects that go on by themselves: gives the item label `i`, confirms it and goes on. The key of a label
+/// that the user chose before takes it off, and stays.
+pub fn Session.choose_and_go(mut s: Session, i: u64) -> Option<Event> {
+    if i >= s.project.labels.len() { return .None }
     let .Some(l) = s.now() else { return .None }
-    let state = ItemState { status: .Skipped, flagged: l.state.flagged, annotations: [] }
-    let e = change(mut s, "skip", move state)
+    let name = s.project.labels[i].name.clone()
+    if s.has_label(name) && !l.untouched() { return s.choose(i) }
+    let state = ItemState { status: .Done, flagged: l.state.flagged, annotations: [Annotation { kind: "choice", label: move name }] }
+    let e = change(mut s, "save", move state)
     s.next()
     e
+}
+
+/// Whether the current item has labels that the user has not confirmed yet.
+pub fn Session.unconfirmed(s: Session) -> bool {
+    let .Some(l) = s.now() else { return false }
+    l.state.status != .Done && !l.state.annotations.is_empty() && !l.untouched()
 }
 
 pub fn Session.flag(mut s: Session) -> Option<Event> {
@@ -253,7 +249,7 @@ pub fn Session.previous(mut s: Session) {
     }
 }
 
-/// Starts going through only the flagged, skipped or open items. Does nothing if there are none.
+/// Starts going through only the flagged or open items. Does nothing if there are none.
 pub fn Session.review(mut s: Session, only: Only) {
     for i in 0..s.marks.len() {
         if only.wants(s.marks[i]) { s.only = only; s.at = i; return }
@@ -276,5 +272,5 @@ pub fn strip_marks(marks: [u8], cells: u64) -> (u64, Vec<u8>) {
 }
 
 priv fn rank(mark: u8) -> u8 {
-    if is_flagged(mark) { 3u8 } else if is_open(mark) { 2u8 } else if is_skipped(mark) { 1u8 } else { 0u8 }
+    if is_flagged(mark) { 2u8 } else if is_open(mark) { 1u8 } else { 0u8 }
 }
