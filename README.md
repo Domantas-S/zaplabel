@@ -190,6 +190,10 @@ See [PLAN.md](PLAN.md) for the design decisions, hot reload and the browser test
 
 In Vercel, choose **Add New > Project**, import this repository and press **Deploy**. Leave the settings alone: they are in [vercel.json](vercel.json). The first build takes a few minutes, because it installs Blood and Clang first. After that, every push to `main` updates the site, and other branches get a preview address.
 
-## Fonts
+## Licence
 
-The IBM Plex fonts in `public/fonts/` are under the [SIL Open Font License](public/fonts/LICENSE.txt).
+Zaplabel is under the [MIT licence](LICENSE). These parts come from others:
+
+- `blood-web`, which the app is built with, and the Blood guide in `.claude/skills/blood/` are under the [MIT licence](.claude/skills/blood/LICENSE), © Anomaly.
+- The IBM Plex fonts in `public/fonts/` are under the [SIL Open Font License](public/fonts/LICENSE.txt).
+- The demo's photos, sounds and video are CC0 or public domain. [site/SOURCES.md](site/SOURCES.md) lists where they come from.

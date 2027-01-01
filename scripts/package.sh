@@ -16,7 +16,7 @@ mkdir -p target/release
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
 mkdir -p "$work/$name/samples"
-cp target/zaplabel target/app.wasm README.md "$work/$name/"
+cp target/zaplabel target/app.wasm README.md LICENSE "$work/$name/"
 cp -R public "$work/$name/public"
 # Only files in the repository, so nobody's labels are packed by accident.
 git ls-files fixtures/messages fixtures/interviews fixtures/suggestions | while read -r f; do

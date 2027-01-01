@@ -286,7 +286,7 @@ Use `/design` for: classification, text spans, image regions, the audio/video ti
 
 Keep one layout for every task: item in the centre, labels with their keys in a fixed rail, progress at the top. Record the approved colours, type and spacing in `CLAUDE.md`.
 
-**Result:** approved by the user. The screens are at [Zaplabel labelling screens](https://claude.ai/artifact/6Hgmxi5wZ5fyy5MjN8LESZ), in light and dark, and the values are in `CLAUDE.md`.
+**Result:** approved by the user. The values are in `CLAUDE.md`.
 
 Not drawn: the character mode for text spans (step 4), and polygons and keypoints (step 5).
 
