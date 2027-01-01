@@ -44,9 +44,11 @@ priv fn Server.start(app: str, data: str) -> Server needs { std.sys.Process, std
     Server { child: move child, port: move port, data: data.clone() }
 }
 
-/// Kills the server the way a crash would, with no chance to tidy up.
-fn Server.crash(s: Server) needs { std.sys.Process } fails { Failed } {
+/// Kills the server the way a crash would, with no chance to tidy up. On Linux, the kernel frees the port
+/// a few milliseconds after the program is gone, so a restart straight away would find it taken.
+fn Server.crash(s: Server) needs { std.sys.Process, std.sys.Clock } fails { Failed } {
     std.sys.Process.kill(s.child.pid().to_u64(), 9i32) catch { _ => fail Failed { what: "could not kill the server" } }
+    std.time.sleep(std.time.millis(500))
 }
 
 /// Starts it again on the same port and data.

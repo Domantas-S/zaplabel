@@ -52,6 +52,8 @@ fn test_suggest(mut t: Tab, mut s: Server, app: str, shots: str)
     expect(config.contains("suggestions.jsonl"), "the config has no suggestions")?
     s.again(app)?
     t.go("http://127.0.0.1:${s.port}/")?
+    // The server sends the item with the page. Keys only work once the app runs and shows its status.
+    t.wait("All saved")?
     t.wait("No suggestion for this item")?
     keys(mut t, "k", 3u64)?
     t.wait("3 / 8")?

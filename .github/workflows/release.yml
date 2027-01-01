@@ -6,8 +6,8 @@ on:
   push:
     tags: ["v*"]
     branches: ["**"]
-    # For branches only: try the packaging when it changes.
-    paths: ["scripts/**", ".github/workflows/release.yml"]
+    # For branches only: try the packaging when it, or the tests it has to pass, change.
+    paths: ["scripts/**", "e2e/**", ".github/workflows/release.yml"]
   workflow_dispatch:
 
 permissions:
