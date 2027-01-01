@@ -11,6 +11,10 @@ priv fn open_example(mut t: Tab, s: Server, name: str)
 fn test_site(mut t: Tab, s: Server, shots: str)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, tls.Tls } fails { Failed }
 {
+    // A browser that kept the app from an older site must not use it with a newer page.
+    t.wait("Drop your files here")?
+    let first = t.html()?
+    for f in ["app.wasm", "app.css", "start.css", "files.js", "video.js"] { expect(first.contains("/assets/${f}?v=") && !first.contains("/assets/${f}\""), "${f} has no version")? }
     t.go("http://127.0.0.1:${s.port}/demo/")?
     t.wait("Try Zaplabel with an example")?
     t.shot("${shots}/demo.png")?

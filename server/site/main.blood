@@ -47,7 +47,7 @@ priv fn put(path: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys
 priv fn copy(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } { put(to, std.sys.Fs.read(from)?)? }
 
 /// Writes one example: its page, and the files its items use.
-priv fn write_example(x: Example, from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError, zap.core.Problem } {
+priv fn write_example(x: Example, from: str, to: str, version: str) needs { std.sys.Fs } fails { std.sys.IoError, zap.core.Problem } {
     let data = zap.server.load_dataset("${from}/${x.folder}")?
     if data.items.len() > zap.core.PAGE { fail zap.core.Problem { text: "${x.folder}: a demo cannot load more than ${zap.core.PAGE} items" } }
     for i in data.items {
@@ -59,7 +59,7 @@ priv fn write_example(x: Example, from: str, to: str) needs { std.sys.Fs } fails
         if file.ends_with(".wav") { put("${target}.json", std.bytes.of_str(std.json.encode(zap.core.fine_bars(std.sys.Fs.read(source)?))))? }
     }
     let start = zap.server.first_page(zap.server.Stored { data: move data, log: zap.core.Log {}, path: "" })
-    put("${to}/${x.folder}/index.html", zap.server.document(start, false, "/${x.folder}"))?
+    put("${to}/${x.folder}/index.html", zap.server.document(start, false, "/${x.folder}", false, version))?
 }
 
 /// Security and caching, in the format of Netlify and Cloudflare Pages.
@@ -70,11 +70,23 @@ priv fn headers() -> str {
     out
 }
 
+/// Changes when the app, a script or a style does. Hosts and browsers may keep files for a while, and a new page
+/// with an old app does not work.
+priv fn version_of(files: zap.server.Config, from: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = std.sys.Fs.read(files.wasm)?
+    for f in ["app.css", "video.js", "files.js"] { all.append_move(std.sys.Fs.read("${files.public_dir}/${f}")?) }
+    all.append_move(std.sys.Fs.read("${from}/start.css")?)
+    let hash = std.enc.hex_str(std.hash.blake3(all))
+    let short = hash[0u64..12u64].clone()
+    "?v=${short}"
+}
+
 priv fn build(from: str, to: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, zap.core.Problem } {
     // Never mixes with an older site, and never deletes a folder that may hold something else.
     if std.sys.Fs.exists(to)? { fail zap.core.Problem { text: "${to} already exists" } }
     let files = zap.server.find_files(false)?
-    for x in EXAMPLES { write_example(x, from, to)? }
+    let version = version_of(files, from)?
+    for x in EXAMPLES { write_example(x, from, to, version)? }
     for a in web.runtime.all() {
         // Not `a.body`, which loads the other files by names without a hash.
         let .Some(file) = web.runtime.lookup(a.hashed_name) else { continue }
@@ -93,10 +105,10 @@ priv fn build(from: str, to: str) needs { std.sys.Fs, std.sys.Process } fails { 
         let last = wave.len() - 1u64
         wave[last] = std.num.max(wave[last], fine[i])
     }
-    put("${to}/demo/index.html", start_page(wave))?
+    put("${to}/demo/index.html", start_page(wave, version))?
     let none = zap.core.Start { project: zap.core.Project { name: "" }, dataset: "", marks: "", items: [] }
-    put("${to}/index.html", zap.server.document(none, false, "", true))?
-    put("${to}/404.html", missing_page())?
+    put("${to}/index.html", zap.server.document(none, false, "", true, version))?
+    put("${to}/404.html", missing_page(version))?
     put("${to}/_headers", std.bytes.of_str(headers()))?
 }
 
@@ -115,6 +127,8 @@ pub layer Files: http.App needs { Folder, std.sys.Fs } {
         if path.is_empty() || path.ends_with("/") { path.push("index.html") }
         http.StaticReply.into_response(http.open_static_file(std.path.OsPath.from_str(Folder.path()), path, req), 268_435_456u64)
             .with_header("Content-Security-Policy", policy())
+            // So that a rebuilt site shows at once.
+            .with_header("Cache-Control", "no-cache")
     }
 }
 

@@ -433,6 +433,7 @@ A website for Netlify, made of plain files. The first page asks for the visitor'
 - File names in `site/` may only use a-z, 0-9, `-` and `.`. An example can have at most 50 items.
 - `site/SOURCES.md` lists where the photos, sounds and video come from. All are CC0 or public domain.
 - `_headers` carries the content security policy, in the format Netlify reads.
+- The app, scripts and styles have `?v=` and a hash of their contents behind their addresses. Without it, a browser that kept the older app showed "All 0 items are done" on the new first page.
 
 **Still to check on the host:** jumping to a place in the video (needs range requests), and whether `app.wasm` is sent compressed.
 
