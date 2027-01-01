@@ -1,0 +1,121 @@
+namespace zap.core
+
+priv fn file(name: str, text: str) -> TextFile { TextFile { name: name.clone(), text: text.clone() } }
+
+/// What is wrong with the files, or nothing.
+priv fn trouble(files: [TextFile], media: [str]) -> str {
+    let _ = look_at(files, media) catch { Problem { text } => return text }
+    ""
+}
+
+test "a spreadsheet becomes items, whatever its columns are called" {
+    let f = look_at([file("replies.csv", "\u{feff}Nr;Klant;Bericht\n1;Ann;\"Waar is mijn pakket; het is laat\"\n2;Bo;Dank je wel, alles is goed\n;;\n")], [])?
+    let .Some(t) = f.table else { assert false; return }
+    assert t.columns == ["Nr", "Klant", "Bericht"] && t.rows.len() == 2u64
+    assert f.column == "Bericht"
+    let items = f.items()
+    assert items.len() == 2u64 && items[0].id == "row-1" && items[0].text == "Waar is mijn pakket; het is laat"
+    f.column = "Klant"
+    assert f.items()[1].text == "Bo"
+}
+
+test "ids are kept only if every row has its own" {
+    let good = look_at([file("a.csv", "id,text\na,One\nb,Two\n")], [])?
+    assert good.items()[1].id == "b"
+    let twice = look_at([file("a.csv", "ID,text\na,One\na,Two\n")], [])?
+    assert twice.items()[1].id == "row-2"
+    let gap = look_at([file("a.csv", "id,text\na,One\n,Two\nc,\n")], [])?
+    let items = gap.items()
+    // The third row has no text.
+    assert items.len() == 2u64 && items[0].id == "row-1"
+}
+
+test "JSON lines and JSON lists" {
+    let lines = look_at([file("a.jsonl", "{\"id\":7,\"body\":\"One\"}\n\n{\"extra\":{\"x\":1},\"body\":\"Two\\u00e9\"}\n")], [])?
+    assert lines.column == "body"
+    let items = lines.items()
+    assert items.len() == 2u64 && items[1].text == "Twoé" && items[0].id == "row-1"
+    let list = look_at([file("a.json", " [{\"id\":\"x\",\"text\":\"One\"},{\"id\":\"y\",\"text\":\"Two\"}] ")], [])?
+    assert list.items()[1].id == "y"
+    assert trouble([file("a.jsonl", "{\"text\":\"ok\"}\nnope\n")], []) == "line 2 of a.jsonl is not a JSON object"
+    assert trouble([file("a.json", "{\"text\":1}")], []) == "a.json is not a list of JSON objects"
+}
+
+test "pictures, sounds, videos and text files are items by name" {
+    let f = look_at([file("note.txt", "Hello"), file("empty.txt", " ")], ["b.jpg", "a.WAV", "c.mp4", "d.pdf"])?
+    assert f.ignored == ["d.pdf", "empty.txt"]
+    let k = kinds_of(f.items())
+    assert k == Kinds { texts: 1u64, pictures: 1u64, clips: 2u64, films: 1u64 }
+    assert k.tasks() == [.Classify]
+    assert Kinds { pictures: 2u64 }.tasks() == [.Classify, .Boxes]
+    assert Kinds { texts: 2u64 }.tasks() == [.Classify, .Spans]
+    assert Kinds { clips: 2u64 }.tasks() == [.Classify, .Segments]
+    assert trouble([], ["a.jpg", "a.jpg"]) == "two files are called a.jpg. Give one another name"
+    assert trouble([], ["d.pdf"]) == "there is nothing to label in d.pdf"
+    assert trouble([file("a.csv", "text\nx"), file("b.csv", "text\nx")], []).contains("one table at a time")
+}
+
+test "a table can name the pictures" {
+    let f = look_at([file("list.csv", "id,image\nfirst,photos/a.jpg\nsecond,photos\\b.jpg\n")], ["a.jpg", "b.jpg", "c.jpg"])?
+    assert f.column == ""
+    let items = f.items()
+    assert items.len() == 3u64 && items[0].id == "first" && items[1].image == "b.jpg" && items[2].id == "c.jpg"
+}
+
+test "labels get free keys" {
+    assert label_names(" Red, blue\nblue\n\n Green ,") == ["Red", "blue", "Green"]
+    let items: Vec<Item> = [Item { id: "1", text: "x" }]
+    let p = make_project("t", .Classify, true, true, "a,b,c,d,e,f,g,h,i,j,k,l", items)?
+    // W and X are not free: X skips. E and D belong to the website.
+    assert p.labels[8].key == "9" && p.labels[9].key == "q" && p.labels[11].key == "a"
+    assert p.multi && !p.transcribe
+    let spans = make_project("t", .Spans, true, false, "a", items)?
+    assert !spans.multi
+    let none = make_project("t", .Classify, false, false, " , ", items) catch { Problem { text } => { assert text == "type at least one label"; return } }
+    assert none.labels.is_empty() && false
+}
+
+test "a dataset for the program works on the website" {
+    let config = file("zaplabel.json", "{\"name\":\"n\",\"items\":\"data/items.jsonl\",\"suggestions\":\"s.jsonl\",\"labels\":[{\"name\":\"A\"}]}")
+    let items = file("items.jsonl", "{\"id\":\"x\",\"image\":\"pics/a.jpg\"}\n{\"id\":\"y\",\"text\":\"Hi\"}\n")
+    let guess = file("s.jsonl", "{\"item_id\":\"y\",\"model\":\"m\",\"annotations\":[{\"kind\":\"choice\",\"label\":\"A\"}]}\n")
+    let f = look_at([config.clone(), items.clone(), guess.clone()], ["a.jpg"])?
+    assert f.project is .Some(p) && p.name == "n" && p.labels[0].key == "1"
+    assert f.ready.len() == 2u64 && f.ready[0].item.image == "a.jpg" && f.ready[1].untouched()
+    assert trouble([config.clone(), items.clone()], ["a.jpg"]) == "choose s.jsonl too, because zaplabel.json needs it"
+    assert trouble([config, items, guess], []) == "choose a.jpg too, because items.jsonl lists it"
+    assert trouble([file("zaplabel.json", "{\"name\":\"n\",\"labels\":[{\"name\":\"A\",\"key\":\"D\"}]}")], ["a.jpg"]).contains("needs the key d")
+}
+
+test "labels come back after a reload" {
+    let items: Vec<Loaded> = [Loaded { item: Item { id: "1", text: "x" } }, Loaded { item: Item { id: "2", text: "y" }, suggested: .Some(Suggested { annotations: [Annotation { kind: "choice", label: "B" }] }) }]
+    let p = Project { name: "t", labels: [Label { name: "A", key: "1" }, Label { name: "B", key: "2" }] }
+    let log = Log.parse(std.bytes.of_str("{\"event_id\":\"e1\",\"type\":\"save\",\"item_id\":\"1\",\"status\":\"done\",\"annotations\":[{\"kind\":\"choice\",\"label\":\"A\"}]}\n"))
+    let s = Session.new(start_all(p, "d", items, log))
+    assert s.len() == 2u64 && s.at == 1u64 && s.has_label("B")
+    assert s.totals().done == 1u64
+}
+
+test "how loud a WAV file is" {
+    // One second at 400 samples a second, 16 bits: silence, then half as loud as it goes.
+    let b = std.bytes.Bytes.new()
+    b.push_str("RIFF")
+    for x in [0x44u8, 0x03u8, 0u8, 0u8] { b.push_byte(x) }
+    b.push_str("WAVEfmt ")
+    for x in [16u8, 0u8, 0u8, 0u8, 1u8, 0u8, 1u8, 0u8, 0x90u8, 1u8, 0u8, 0u8, 0x20u8, 3u8, 0u8, 0u8, 2u8, 0u8, 16u8, 0u8] { b.push_byte(x) }
+    b.push_str("data")
+    for x in [0x20u8, 3u8, 0u8, 0u8] { b.push_byte(x) }
+    for i in 0..400u64 { b.push_byte(0u8); b.push_byte(if i >= 200u64 { 0x40u8 } else { 0u8 }) }
+    let bars = fine_bars(b.view_of())
+    assert bars.len() == 200u64 && bars[0] == 0u64 && bars[98u64] == 0u64 && bars[100u64] == 500u64 && bars[199u64] == 500u64
+    assert fine_bars(std.bytes.of_str("not a sound")).is_empty()
+}
+
+test "labels from several visits count by when they were made" {
+    for pair in [("05", "05.5"), ("05.12", "05.123"), ("05.9", "06")] {
+        let old = Event { event_id: "1", r#type: "save", item_id: "a", time: "2027-01-01T10:00:${pair.0}Z" }
+        let new = Event { event_id: "2", r#type: "flag", item_id: "a", time: "2027-01-01T10:00:${pair.1}Z", flagged: true }
+        assert Log.in_order("${std.json.encode(new)}\n${std.json.encode(old)}\n").state("a").flagged
+    }
+    assert Log.in_order("nope\n").bad_lines == [1u64]
+}

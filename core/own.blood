@@ -1,0 +1,335 @@
+/// Turns the files that somebody picks on the website into a project. Pure: the files are already text, or
+/// only a name for pictures, sounds and videos.
+namespace zap.core
+
+@derive(Eq, Show, std.Json)
+pub struct TextFile { pub name: str, pub text: str }
+
+/// The cells of a CSV, TSV or JSON file.
+@derive(Eq, Show, std.Json)
+pub struct Table {
+    pub name: str
+    pub columns: Vec<str> = []
+    pub rows: Vec<Vec<str>> = []
+}
+
+/// What the picked files turned out to be.
+@derive(Eq, Show, std.Json)
+pub struct Found {
+    /// From a `zaplabel.json`. Then there is nothing left to ask.
+    pub project: Option<Project> = .None
+    pub table: Option<Table> = .None
+    /// The column with the texts to label. Empty if there is none.
+    pub column: str = ""
+    /// Each one is an item.
+    pub texts: Vec<TextFile> = []
+    /// Names of pictures, sounds and videos.
+    pub media: Vec<str> = []
+    /// Files that are of no use here.
+    pub ignored: Vec<str> = []
+    /// With a `zaplabel.json`, the items it makes, with their suggestions.
+    pub ready: Vec<Loaded> = []
+}
+
+/// What a dataset holds, which decides the tasks to offer.
+@derive(Copy, Eq, Show)
+pub struct Kinds { pub texts: u64 = 0u64, pub pictures: u64 = 0u64, pub clips: u64 = 0u64, pub films: u64 = 0u64 }
+
+priv fn ends(name: str, with: str) -> bool { std.text.ascii_lower_str(name).ends_with(with) }
+
+/// The name without its folders. Browsers do not say which folder a file was in.
+pub fn base_name(path: str) -> str {
+    let last = ""
+    for part in path.split("/") { last = part.clone() }
+    let out = ""
+    for part in last.split("\\") { out = part.clone() }
+    out
+}
+
+/// The name without its ending.
+pub fn stem(name: str) -> str {
+    let parts: Vec<str> = []
+    for p in name.split(".") { parts.push(p.clone()) }
+    if parts.len() < 2u64 || parts[0].is_empty() { return name.clone() }
+    let out = parts[0].clone()
+    for i in 1..parts.len() - 1u64 { out.push(".${parts[i]}") }
+    out
+}
+
+/// Whether the page reads the file as text. `public/files.js` sorts the files the same way.
+pub fn is_text_file(name: str) -> bool {
+    for e in [".csv", ".tsv", ".jsonl", ".json", ".txt"] { if ends(name, e) { return true } }
+    false
+}
+
+priv fn without_mark(text: str) -> str { if text.starts_with("\u{feff}") { text[3u64..text.len()].clone() } else { text.clone() } }
+
+/// Spreadsheets save CSV files with semicolons in many countries.
+priv fn separator_of(text: str) -> u8 {
+    let (commas, semicolons, tabs): (u64, u64, u64) = (0u64, 0u64, 0u64)
+    let quoted = false
+    for b in std.bytes.of_str(text) {
+        if b == '"' { quoted = !quoted }
+        if quoted { continue }
+        if b == '\n' { break }
+        if b == ',' { commas += 1u64 } else if b == ';' { semicolons += 1u64 } else if b == '\t' { tabs += 1u64 }
+    }
+    if tabs > commas && tabs >= semicolons { '\t' } else if semicolons > commas { ';' } else { ',' }
+}
+
+/// Adds one JSON object as a row, and its new keys as columns.
+priv fn add_row(mut t: Table, mut c: std.json.Cursor) fails { std.json.Bad } {
+    let row: Vec<str> = ["" for _c in t.columns]
+    while c.next_field()? is .Some(f) {
+        let key = std.json.decode<str>("\"${std.text.from_utf8_lossy(f.key_raw)}\"")?
+        let value = match f.value.kind()? {
+            .Str => f.value.as_str()?,
+            .Null => "",
+            _ => std.text.from_utf8_lossy(f.value.raw()?),
+        }
+        let i = t.columns.find_index { x => x == key } ?? t.columns.len()
+        if i == t.columns.len() { t.columns.push(move key); row.push(move value) } else { row[i] = move value }
+    }
+    t.rows.push(move row)
+}
+
+priv fn json_table(f: TextFile) -> Table fails { Problem } {
+    let t = Table { name: f.name.clone() }
+    let text = without_mark(f.text)
+    if ends(f.name, ".json") {
+        try {
+            let c = std.json.Cursor.new(std.bytes.of_str(text.trim()))
+            while c.next_elem()? is .Some(e) { let row = e; add_row(mut t, mut row)? }
+        } catch { std.json.Bad { .. } => fail Problem { text: "${f.name} is not a list of JSON objects" } }
+        return t
+    }
+    let n: u64 = 0u64
+    for line in text.split("\n") {
+        n += 1u64
+        if line.trim().is_empty() { continue }
+        let c = std.json.Cursor.new(std.bytes.of_str(line.trim()))
+        add_row(mut t, mut c) catch {
+            std.json.Bad { .. } => fail Problem { text: "line ${n} of ${f.name} is not a JSON object" },
+        }
+    }
+    t
+}
+
+/// Reads a CSV, TSV or JSON file. The first row of a CSV file names the columns.
+pub fn read_table(f: TextFile) -> Table fails { Problem } {
+    let t = if ends(f.name, ".json") || ends(f.name, ".jsonl") { json_table(f)? } else {
+        let text = without_mark(f.text)
+        let rows = csv_rows(text, if ends(f.name, ".tsv") { '\t' } else { separator_of(text) })
+        if rows.is_empty() { fail Problem { text: "${f.name} is empty" } }
+        let columns = [c.trim().clone() for c in rows[0]]
+        let kept: Vec<Vec<str>> = []
+        for i in 1..rows.len() {
+            let blank = true
+            for c in rows[i] { if !c.trim().is_empty() { blank = false } }
+            if !blank { kept.push(rows[i].clone()) }
+        }
+        Table { name: f.name.clone(), columns, rows: kept }
+    }
+    if t.rows.is_empty() { fail Problem { text: "${f.name} has no rows" } }
+    t
+}
+
+priv fn at(row: [str], i: Option<u64>) -> str { if i is .Some(k) && k < row.len() { row[k].clone() } else { "" } }
+
+/// The column called `name`, in capitals or not.
+priv fn named(t: Table, name: str) -> Option<u64> { t.columns.find_index { c => std.text.ascii_lower_str(c) == name } }
+
+/// The column with the texts: one with a telling name, or else the one with the longest cells.
+pub fn guess_column(t: Table) -> str {
+    for name in ["text", "message", "body", "content", "comment", "review", "sentence", "question", "title"] {
+        if named(t, name) is .Some(i) { return t.columns[i].clone() }
+    }
+    let (best, most): (u64, u64) = (0u64, 0u64)
+    for c in 0..t.columns.len() {
+        let n: u64 = 0u64
+        for r in 0..std.num.min(t.rows.len(), 100u64) { n += at(t.rows[r], .Some(c)).len() }
+        if n > most { best = c; most = n }
+    }
+    if best < t.columns.len() { t.columns[best].clone() } else { "" }
+}
+
+/// Sorts out the picked files. `media` has the names of those that are not text.
+pub fn look_at(files: [TextFile], media: [str]) -> Found fails { Problem } {
+    let out = Found {}
+    let seen: Set<str> = Set.new()
+    for m in media {
+        if !(is_image(m) || is_sound(m) || is_video(m)) { out.ignored.push(m.clone()); continue }
+        if !seen.insert(m.clone()) { fail Problem { text: "two files are called ${m}. Give one another name" } }
+        out.media.push(m.clone())
+    }
+    for f in files { if f.name == "zaplabel.json" { take_config(mut out, f, files)?; return out } }
+    for f in files {
+        // Labels from an earlier session, which the website cannot go on with.
+        if f.name == "labels.jsonl" { out.ignored.push(f.name.clone()); continue }
+        if ends(f.name, ".txt") {
+            if f.text.trim().is_empty() { out.ignored.push(f.name.clone()) } else { out.texts.push(f.clone()) }
+            continue
+        }
+        if out.table is .Some(t) { fail Problem { text: "choose one table at a time: ${t.name} or ${f.name}" } }
+        out.table = .Some(read_table(f)?)
+    }
+    if out.table is .Some(t) {
+        // A list of pictures needs no column with texts.
+        out.column = if lists_media(t, out.media) { "" } else { guess_column(t) }
+    }
+    if out.table is .None && out.texts.is_empty() && out.media.is_empty() {
+        fail Problem { text: "there is nothing to label in ${if out.ignored.len() == 1u64 { out.ignored[0].clone() } else { "these files" }}" }
+    }
+    out
+}
+
+/// The file that row `row` names in an `image`, `audio`, `video` or `file` column, if it was picked.
+priv fn media_in(t: Table, row: [str], media: Set<str>) -> str {
+    for name in ["image", "audio", "video", "file"] {
+        let file = base_name(at(row, named(t, name)))
+        if !file.is_empty() && media.contains(file) { return file }
+    }
+    ""
+}
+
+priv fn set_of(all: [str]) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for a in all { let _ = out.insert(a.clone()) }
+    out
+}
+
+priv fn lists_media(t: Table, media: [str]) -> bool {
+    let names = set_of(media)
+    for r in t.rows { if !media_in(t, r, names).is_empty() { return true } }
+    false
+}
+
+priv fn media_item(id: str, file: str) -> Item {
+    if is_image(file) { Item { id: id.clone(), image: file.clone() } } else { Item { id: id.clone(), clip: file.clone() } }
+}
+
+/// Everything to label. Rows without a text or file are left out.
+pub fn Found.items(f: Found) -> Vec<Item> {
+    if !f.ready.is_empty() { return [l.item.clone() for l in f.ready] }
+    let out: Vec<Item> = []
+    let listed: Set<str> = Set.new()
+    if f.table is .Some(t) {
+        let media = set_of(f.media)
+        let (id, body) = (named(t, "id"), t.columns.find_index { c => c == f.column })
+        // IDs only count if every row has its own. Labels are stored by them.
+        let ids: Set<str> = Set.new()
+        let own = id is .Some(_)
+        for r in t.rows { if own && (at(r, id).trim().is_empty() || !ids.insert(at(r, id))) { own = false } }
+        for i in 0..t.rows.len() {
+            let row = t.rows[i]
+            let name = if own { at(row, id) } else { "row-${i + 1u64}" }
+            let file = media_in(t, row, media)
+            if !file.is_empty() {
+                let _ = listed.insert(file.clone())
+                out.push(media_item(name, file))
+            } else if !at(row, body).trim().is_empty() {
+                out.push(Item { id: name, text: at(row, body) })
+            }
+        }
+    }
+    for x in f.texts { out.push(Item { id: x.name.clone(), text: x.text.clone() }) }
+    for m in f.media { if !listed.contains(m) { out.push(media_item(m, m)) } }
+    out
+}
+
+pub fn kinds_of(items: [Item]) -> Kinds {
+    let k = Kinds {}
+    for i in items {
+        if !i.image.is_empty() { k.pictures += 1u64 } else if !i.clip.is_empty() { k.clips += 1u64; if is_video(i.clip) { k.films += 1u64 } } else { k.texts += 1u64 }
+    }
+    k
+}
+
+/// The tasks that suit every item.
+pub fn Kinds.tasks(k: Kinds) -> Vec<Task> {
+    let out: Vec<Task> = [.Classify]
+    if k.pictures + k.clips == 0u64 { out.push(.Spans) }
+    if k.texts + k.clips == 0u64 { out.push(.Boxes) }
+    if k.texts + k.pictures == 0u64 { out.push(.Segments) }
+    out
+}
+
+/// Label names, typed one per line or with commas. Names that are there twice count once.
+pub fn label_names(typed: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in typed.split("\n") {
+        for part in line.split(",") {
+            let name = part.trim().clone()
+            if !name.is_empty() && !out.contains(name) { out.push(move name) }
+        }
+    }
+    out
+}
+
+/// Keys that the website itself uses next to those of the project: to leave, and to download.
+pub const SITE_KEYS: [str; 2] = ["e", "d"]
+
+/// A project from the answers on the website. After 1 to 9, labels get letters that are still free.
+pub fn make_project(name: str, task: Task, multi: bool, transcribe: bool, typed: str, items: [Item]) -> Project fails { Problem } {
+    if items.is_empty() { fail Problem { text: "there is nothing to label" } }
+    let clips = kinds_of(items).clips > 0u64
+    let p = Project { name: name.clone(), task, multi: multi && task == .Classify, transcribe: transcribe && clips, clips }
+    let names = label_names(typed)
+    if names.is_empty() && !(p.transcribe && task == .Classify) { fail Problem { text: "type at least one label" } }
+    let taken: Vec<str> = [k.clone() for k in SITE_KEYS]
+    for h in p.keys.table(p) { taken.push(std.text.ascii_lower_str(h.key)) }
+    let free: Vec<str> = []
+    for k in "1 2 3 4 5 6 7 8 9 q w a s g h y u v b m p r n c t i o l".split(" ") { if !taken.contains(k.clone()) { free.push(k.clone()) } }
+    if names.len() > free.len() { fail Problem { text: "there are ${names.len()} labels, but only ${free.len()} keys for them" } }
+    for i in 0..names.len() { p.labels.push(Label { name: names[i].clone(), key: free[i].clone() }) }
+    p.check_keys()?
+    check_items(items, task)?
+    p
+}
+
+/// Reads a dataset made for the downloaded program.
+priv fn take_config(mut out: Found, config: TextFile, files: [TextFile]) fails { Problem } {
+    let p = Project.parse(std.bytes.of_str(config.text))?
+    let media = set_of(out.media)
+    let items: Vec<Item> = []
+    if p.items.is_empty() {
+        for f in files { if ends(f.name, ".txt") { items.push(Item { id: f.name.clone(), text: f.text.clone() }) } }
+        for m in out.media { items.push(media_item(m, m)) }
+    } else {
+        let text = file_text(files, p.items)?
+        items = if ends(p.items, ".csv") { parse_csv(text)? } else { parse_jsonl(std.bytes.of_str(text))? }
+        for i in mut items {
+            for path in [i.image.clone(), i.clip.clone()] {
+                if !path.is_empty() && !media.contains(base_name(path)) { fail Problem { text: "choose ${base_name(path)} too, because ${base_name(p.items)} lists it" } }
+            }
+            if !i.image.is_empty() { i.image = base_name(i.image) }
+            if !i.clip.is_empty() { i.clip = base_name(i.clip) }
+        }
+    }
+    check_items(items, p.task)?
+    p.clips = kinds_of(items).clips > 0u64
+    p.check_keys()?
+    for l in p.labels { for k in SITE_KEYS { if lower(l.key) == k { fail Problem { text: "the website needs the key ${k} itself, so give \"${l.name}\" another one" } } } }
+    for h in p.keys.table(p) { for k in SITE_KEYS { if lower(h.key) == k { fail Problem { text: "the website needs the key ${k} itself, so choose another one for \"${h.what}\"" } } } }
+    let guesses = if p.suggestions.is_empty() { Suggestions {} } else { parse_suggestions(std.bytes.of_str(file_text(files, p.suggestions)?), p, items)? }
+    let none = Log {}
+    out.ready = [none.loaded(i, guesses.by_item.get_cloned(i.id)) for i in items]
+    out.project = .Some(p)
+}
+
+priv fn file_text(files: [TextFile], path: str) -> str fails { Problem } {
+    for f in files { if f.name == base_name(path) { return without_mark(f.text) } }
+    fail Problem { text: "choose ${base_name(path)} too, because zaplabel.json needs it" }
+}
+
+/// Everything from the start, as the page needs it. `items` have their suggestions, and `log` what was done.
+pub fn start_all(project: Project, id: str, items: [Loaded], log: Log) -> Start {
+    let marks = std.bytes.Bytes.with_capacity(items.len())
+    let all: Vec<Loaded> = []
+    for l in items {
+        let now = log.loaded(l.item, l.suggested)
+        marks.push_byte(mark_of(now.state))
+        all.push(move now)
+    }
+    Start { project: project.clone(), dataset: id.clone(), marks: std.text.from_utf8_lossy(marks.view_of()), items: move all }
+}

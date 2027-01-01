@@ -1,0 +1,87 @@
+/* The start page. Colours, type and keycaps come from app.css. */
+main.start { display: block; justify-items: normal; width: 100%; max-width: 1080px; margin: 0 auto; padding: 64px 24px 48px; }
+.start h1 { max-width: 720px; font: 600 40px/1.15 var(--sans); letter-spacing: -.01em; text-wrap: balance; }
+.start .lead { max-width: 640px; margin-top: 16px; font-size: 20px; line-height: 1.5; text-wrap: pretty; }
+.start .small-screen { display: none; margin-top: 16px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; font-size: 16px; }
+.start .examples { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 312px), 1fr)); gap: 16px; margin: 40px 0 24px; padding: 0; list-style: none; }
+.start .examples li { display: flex; }
+.start .example {
+  display: flex; flex-direction: column; gap: 8px; width: 100%; padding: 20px;
+  border: 2px solid var(--line); border-radius: 14px; background: var(--surface); color: inherit; text-decoration: none;
+}
+.start .example:hover { border-color: var(--ink); }
+.start a:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.start .example h2 { font: 600 20px/1.3 var(--sans); }
+.start .example p { font-size: 16px; line-height: 1.45; color: var(--muted); }
+.start .try { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: auto; padding-top: 12px; font-weight: 500; }
+.start .try span { display: inline-flex; align-items: center; gap: 6px; }
+/* A small picture of the task, always the same height. */
+.start .preview { position: relative; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 12px; height: 148px; margin: -20px -20px 8px; padding: 16px 20px; overflow: hidden; border-bottom: 1px solid var(--line); border-radius: 12px 12px 0 0; background: var(--ground); }
+.start .example .preview p { font-size: 18px; line-height: 1.4; color: var(--ink); }
+.start .preview .band { padding-bottom: 8px; background: linear-gradient(var(--line-colour) 0 0) 0 100% / 100% 3px no-repeat, linear-gradient(var(--fill) 0 0) 0 0 / 100% calc(100% - 5px) no-repeat; }
+.start .preview p:has(.band) { line-height: 2; }
+.start .chip { display: inline-flex; align-items: center; gap: 10px; padding: 6px 14px 6px 8px; border: 2px solid var(--ink); border-radius: 10px; background: var(--surface); font-size: 16px; font-weight: 600; }
+.start .chip.guess { border-style: dashed; }
+.start .preview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 62%; }
+.start .frame { position: absolute; inset: 30px 52px 12px 20px; outline: 3px solid #7D3A93; box-shadow: 0 0 0 5px #FFFFFF; }
+.start .frame span { position: absolute; top: 0; left: 0; padding: 0 8px; background: #7D3A93; color: #FFFFFF; font: 600 14px/24px var(--sans); }
+.start .moment { position: absolute; left: 30%; right: 34%; bottom: 10px; padding: 0 8px; border-radius: 6px; background: #D3E1FF; color: #16191A; font: 600 14px/26px var(--sans); }
+.start .line { position: absolute; left: 52%; bottom: 0; width: 3px; height: 46px; background: var(--key); }
+.start .preview svg { position: absolute; inset: 14px 20px; width: calc(100% - 40px); height: calc(100% - 28px); }
+.start .preview path { fill: var(--line-colour, var(--cell)); }
+.start .hint { font-size: 16px; }
+.start footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); }
+.start footer h2 { font: 600 14px/1.5 var(--sans); }
+.start footer ul { margin: 8px 0 0; padding: 0; list-style: none; columns: 300px; }
+.start footer li { padding: 4px 0; break-inside: avoid; }
+.start a:not(.example) { color: inherit; text-underline-offset: 3px; }
+@media (max-width: 640px) { main.start { padding-top: 32px; } .start h1 { font-size: 30px; } }
+@media (max-width: 640px), (pointer: coarse) { .start .small-screen { display: block; } }
+
+/* The first screen: the visitor's own files. */
+.home { max-width: 808px !important; }
+.home .zone { position: relative; display: grid; place-content: center; justify-items: center; gap: 8px; min-height: 220px; margin-top: 32px; padding: 24px; border: 2px dashed var(--muted); border-radius: 14px; background: var(--surface); text-align: center; }
+.home .zone.small { min-height: 64px; margin-top: 24px; font-size: 16px; }
+.home .zone h2, .home .found h2 { font: 600 23px/1.3 var(--sans); }
+.home .zone p, .home .found p { font-size: 16px; color: var(--muted); }
+.home .zone input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.home .zone:hover { border-color: var(--ink); }
+.home .zone:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+.home .or { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 16px; }
+.start .second, .home .first { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 18px 0 12px; border: 2px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 16px; font-weight: 500; text-decoration: none !important; }
+.start .own { margin-top: 24px; }
+.start .own .second { padding: 0 18px; }
+.home .first { border-color: var(--ink); font-weight: 600; }
+.home .second.danger { border-color: var(--bad); color: var(--bad); }
+.start .second:hover, .home .first:hover { border-color: var(--ink); }
+.home button:disabled { opacity: .55; cursor: default; }
+/* Keeps its height, so nothing moves when a message appears. */
+.home .problem-room { min-height: 56px; padding: 16px 0; }
+.home .problem, .home .warning { padding: 10px 14px; border-radius: 10px; background: var(--bad-ground); color: var(--bad); font-size: 16px; font-weight: 500; }
+.home .warning { margin: 0 0 24px; }
+.home div.warning { margin-top: 24px; }
+.home .found { display: grid; gap: 12px; margin: 32px 0 24px; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.home .found .sample { padding-left: 12px; border-left: 3px solid var(--line); color: var(--ink); overflow-wrap: anywhere; }
+.home .field { display: grid; gap: 6px; margin-top: 24px; font-size: 16px; font-weight: 500; }
+.home .found .field { margin: 0; }
+.home select, .home textarea { width: 100%; min-height: 48px; padding: 10px 12px; border: 1px solid var(--muted); border-radius: 10px; background: var(--surface); color: var(--ink); font: 400 16px/1.5 var(--sans); }
+.home textarea { resize: vertical; }
+.home .found select { background: var(--ground); }
+.home select:focus-visible, .home textarea:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+.home .field-hint { margin-top: 6px; color: var(--muted); }
+.home .tasks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 8px; margin: 0; padding: 0; border: 0; }
+.home .tasks legend { padding: 0 0 6px; font-size: 16px; font-weight: 500; }
+.home .task { display: flex; gap: 12px; padding: 14px 16px; border: 2px solid var(--line); border-radius: 10px; cursor: pointer; }
+.home .task.on { border-color: var(--ink); background: var(--surface); }
+.home .task span { color: var(--muted); }
+.home .task strong { display: block; font-size: 16px; font-weight: 600; color: var(--ink); }
+.home .task:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+.home input[type="radio"], .home input[type="checkbox"] { flex: none; width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--ink); }
+.home .choice { display: flex; align-items: center; gap: 12px; min-height: 44px; margin-top: 12px; font-size: 16px; cursor: pointer; }
+.home .choice input { margin: 0; }
+.home .buttons { justify-content: flex-start; gap: 12px; }
+/* The download dialog. */
+.sheet { max-width: 480px; }
+.sheet p { margin-bottom: 16px; font-size: 16px; }
+.sheet .label { width: 100%; margin-top: 8px; }
+.sheet .label:disabled { opacity: .5; cursor: default; }

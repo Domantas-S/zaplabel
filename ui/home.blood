@@ -1,0 +1,573 @@
+/// The website's first screen: somebody opens their own files and says what to label. Files and labels stay in
+/// the browser's database. `public/files.js` hands the files over, because blood-web cannot show a picked file.
+namespace zap.ui
+
+/// The project, and after that one entry per piece of the log: `log/PROJECT/SESSION/NUMBER`. Each visit writes
+/// its own pieces, so two open tabs cannot overwrite each other's labels.
+const BASE: str = "zaplabel"
+/// Copies of pictures, sounds and videos. `public/files.js` fills it.
+priv const FILES: str = "zaplabel-files"
+/// The database takes 16 MB at a time.
+priv const MOST_TEXT: u64 = 12_582_912u64
+priv const MOST_SAVED: u64 = 16_000_000u64
+/// Sounds above this get no waveform, because the whole file has to fit in memory.
+const MOST_SOUND: u64 = 62_914_560u64
+/// A piece of the log is written again for every label, so it stays small.
+priv const PIECE: u64 = 65_536u64
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Step {
+    /// Looking for a project from last time.
+    Opening
+    Pick
+    /// What to do with the files.
+    Ask
+    /// There is a project from last time.
+    Back
+}
+
+/// A project as it is kept in the browser.
+@derive(Eq, Show, std.Json)
+pub struct Saved {
+    pub id: str
+    pub project: zap.core.Project
+    pub items: Vec<zap.core.Loaded>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Home {
+    pub step: Step = .Opening
+    /// What went wrong, in words.
+    pub problem: str = ""
+    /// Reading or writing. Buttons wait.
+    pub busy: bool = false
+    pub media: Vec<str> = []
+    pub found: zap.core.Found = zap.core.Found {}
+    pub items: Vec<zap.core.Item> = []
+    pub task: zap.core.Task = .Classify
+    pub multi: bool = false
+    pub transcribe: bool = false
+    pub labels: str = ""
+    pub saved: Option<Saved> = .None
+    /// Pieces of the log: names still to read, and what was in the others.
+    pub left: Vec<str> = []
+    pub log: str = ""
+    pub start: Option<zap.core.Start> = .None
+    /// Asked whether to delete everything.
+    pub sure: bool = false
+}
+
+/// Where the labels of this visit go.
+@derive(Eq, Show, std.Json)
+pub struct Keep {
+    /// The browser refuses to keep anything, as in some private windows.
+    pub off: bool = false
+    /// Sorts visits by when they began.
+    pub visit: str = ""
+    pub piece: u64 = 0u64
+    pub text: str = ""
+    /// What is being written now.
+    pub next: str = ""
+}
+
+pub enum HomeMsg {
+    Media(str)
+    TextsHere
+    Texts(Result<Vec<web.FileData>, web.FileError>)
+    Column(str)
+    Task(zap.core.Task)
+    Multi(bool)
+    Transcribe(bool)
+    Labels(str)
+    Begin
+    /// Back to choosing files.
+    Other
+    GoOn
+    Sure(bool)
+    Forget
+    Opened(Result<web.IdbReply, web.IdbError>)
+    Names(Result<web.IdbReply, web.IdbError>)
+    Piece(Result<web.IdbReply, web.IdbError>)
+    Checked(Result<web.IdbReply, web.IdbError>)
+    Written(Result<web.IdbReply, web.IdbError>)
+    Forgotten
+}
+
+@derive(Copy, Eq, Show)
+pub enum Download { Csv, Jsonl, Coco }
+
+fn open_home(mut s: State, env: web.Env, mut c: web.Cmds<Msg>) {
+    let ms = "${env.now_ms}"
+    while ms.len() < 14u64 { ms = "0${ms}" }
+    s.keep.visit = "${ms}-${env.seed.0}"
+    c.idb_get("project", BASE, "project")
+}
+
+/// Writes the next label behind the others of this visit.
+fn keep_event(mut s: State, mut c: web.Cmds<Msg>) {
+    s.sending = .Some(0u64)
+    let line = "${std.json.encode(s.queue[0].event)}\n"
+    if s.keep.text.len() + line.len() > PIECE && !s.keep.text.is_empty() {
+        s.keep.piece += 1u64
+        s.keep.text = ""
+    }
+    s.keep.next = "${s.keep.text}${line}"
+    let n = "${s.keep.piece}"
+    while n.len() < 6u64 { n = "0${n}" }
+    c.idb_put("kept", BASE, "log/${s.dataset}/${s.keep.visit}/${n}", std.bytes.of_str(s.keep.next))
+}
+
+fn event_kept(mut s: State, ok: bool, mut c: web.Cmds<Msg>) {
+    if s.sending is .None { c.skip_draw(); return }
+    if ok { s.keep.text = std.mem.take(mut s.keep.next) }
+    saved(mut s, ok, mut c)
+}
+
+priv fn words_for(e: web.IdbError) -> str {
+    match e {
+        .QuotaExceeded => "This browser has no room left. Free some space, or choose fewer files.",
+        _ => "This browser would not store the project. Try again, or use a normal window instead of a private one.",
+    }
+}
+
+/// Shows the labelling screen.
+priv fn show_project(mut s: State, move start: zap.core.Start, mut c: web.Cmds<Msg>) {
+    s.home = .None
+    s.dataset = start.dataset.clone()
+    s.session = zap.core.Session.new(move start)
+    s.pictures = []
+    s.pick = zap.core.Picker {}
+    s.boxer = zap.core.Boxer {}
+    s.clip = zap.core.Clip { at: s.session.at, jumps: s.clip.jumps + 1u64 }
+    s.hint = ""
+    new_picker(mut s)
+    settle(mut s, mut c)
+    c.set_title("${s.session.project.name} - Zaplabel")
+}
+
+priv fn reads(h: Home) -> str {
+    let k = zap.core.kinds_of(h.items)
+    let parts: Vec<str> = []
+    if k.texts > 0u64 { parts.push(counted(k.texts, "text")) }
+    if k.pictures > 0u64 { parts.push(counted(k.pictures, "picture")) }
+    if k.clips > k.films { parts.push(counted(k.clips - k.films, "sound")) }
+    if k.films > 0u64 { parts.push(counted(k.films, "video")) }
+    if parts.is_empty() { "Nothing to label" } else { std.text.join(parts, ", ") }
+}
+
+fn counted(n: u64, what: str) -> str { if n == 1u64 { "1 ${what}" } else { "${n} ${what}s" } }
+
+/// A name for the project, from the files.
+priv fn name_of(h: Home) -> str {
+    if h.found.project is .Some(p) { return p.name.clone() }
+    if h.found.table is .Some(t) { return zap.core.stem(t.name) }
+    let k = zap.core.kinds_of(h.items)
+    if k.texts == h.items.len() { "My texts" } else if k.pictures == h.items.len() { "My pictures" } else if k.films == h.items.len() { "My videos" } else if k.clips == h.items.len() { "My recordings" } else { "My files" }
+}
+
+priv fn took_files(mut h: Home, move files: Vec<web.FileData>) {
+    let texts: Vec<zap.core.TextFile> = []
+    for f in files {
+        let .Some(text) = f.text() else { h.problem = "${f.name} is not saved as UTF-8. In a spreadsheet, choose \"CSV UTF-8\" when you save it."; return }
+        texts.push(zap.core.TextFile { name: f.name.clone(), text })
+    }
+    h.found = zap.core.look_at(texts, h.media) catch { zap.core.Problem { text } => { h.problem = sentence(text); return } }
+    h.items = h.found.items()
+    h.task = .Classify
+    h.step = .Ask
+}
+
+/// Problems are written to follow a file name, so they start small.
+priv fn sentence(text: str) -> str {
+    if text.is_empty() { return "" }
+    let start = text[0u64..1u64].clone()
+    let first = std.text.ascii_upper_str(start)
+    let rest = text[1u64..text.len()].clone()
+    "${first}${rest}."
+}
+
+/// Everything that is to be stored, or what is missing.
+priv fn to_save(h: Home, id: str) -> Saved fails { zap.core.Problem } {
+    if h.found.project is .Some(p) { return Saved { id: id.clone(), project: p.clone(), items: h.found.ready.clone() } }
+    let project = zap.core.make_project(name_of(h), h.task, h.multi, h.transcribe, h.labels, h.items)?
+    Saved { id: id.clone(), project, items: [zap.core.Loaded { item: i.clone() } for i in h.items] }
+}
+
+fn on_home(mut s: State, move msg: HomeMsg, mut c: web.Cmds<Msg>) {
+    let .Some(now) = s.home.clone() else { c.skip_draw(); return }
+    let h = move now
+    match move msg {
+        .Media(json) => {
+            h.media = std.json.decode<Vec<str>>(json) catch { std.json.Bad { .. } => [] }
+            c.skip_draw()
+        },
+        .TextsHere => {
+            // The files of a project that is already here, chosen again.
+            if h.step == .Back { h.problem = "Got ${counted(h.media.len(), "file")}. Continue to see them." } else {
+                h.busy = true
+                h.problem = ""
+                c.read_files("texts", .Select("#texts"), web.ReadFilesOptions { max_bytes: MOST_TEXT, max_files: 5000u32 })
+            }
+        },
+        .Texts(r) => {
+            h.busy = false
+            match move r {
+                .Ok(files) => {
+                    took_files(mut h, move files)
+                    if h.step == .Ask && h.found.project is .None { c.focus_target(.Select("#labels"), web.FocusOptions { prevent_scroll: true }) }
+                },
+                .Err(.TooLarge { name, .. }) => h.problem = "${name} is too much text for the website, which takes 12 MB at a time. The downloaded program has no such limit.",
+                .Err(.TooMany { .. }) => h.problem = "That is more than 5000 text files. Put the texts in one CSV file instead.",
+                .Err(_) => h.problem = "This browser could not read the files. Try again.",
+            }
+        },
+        .Column(name) => { h.found.column = move name; h.items = h.found.items(); h.problem = "" },
+        .Task(t) => { h.task = t; h.problem = "" },
+        .Multi(on) => h.multi = on,
+        .Transcribe(on) => h.transcribe = on,
+        .Labels(text) => { h.labels = move text; h.problem = "" },
+        .Begin => {
+            if h.step != .Ask || h.busy { c.skip_draw(); return }
+            let _ = to_save(h, "") catch { zap.core.Problem { text } => { h.problem = sentence(text); s.home = .Some(move h); return } }
+            h.busy = true
+            h.problem = ""
+            // Another tab may have started a project in the meantime.
+            c.idb_get("check", BASE, "project")
+        },
+        .Checked(r) => {
+            let taken = r is .Ok(.Value(.Some(_)))
+            if taken { h.busy = false; h.problem = "Another tab has started a project. Reload this page to see it." } else {
+                let id = s.keep.visit.clone()
+                let saved: Option<Saved> = try { to_save(h, id)? }
+                let .Some(all) = move saved else { h.busy = false; s.home = .Some(move h); return }
+                let json = std.json.encode(all)
+                h.saved = .Some(move all)
+                if json.len() > MOST_SAVED {
+                    h.busy = false
+                    h.problem = "That is too much text for the website. The downloaded program has no such limit."
+                } else if s.keep.off { begin(mut s, move h, mut c); return } else { c.idb_put("written", BASE, "project", std.bytes.of_str(json)) }
+            }
+        },
+        .Written(r) => match move r {
+            .Ok(_) => { begin(mut s, move h, mut c); return },
+            .Err(e) => { h.busy = false; h.problem = words_for(e) },
+        },
+        .Other => h = Home { step: .Pick },
+        .Opened(r) => match move r {
+            .Ok(.Value(.Some(bytes))) => {
+                let old: Option<Saved> = try { std.json.decode_bytes<Saved>(bytes)? }
+                if old is .Some(p) {
+                    c.idb_keys("names", BASE, "log/${p.id}/")
+                    h.saved = move old
+                } else { h.step = .Pick; h.problem = "The project from last time cannot be read." }
+            },
+            .Ok(_) => h.step = .Pick,
+            .Err(_) => { h.step = .Pick; s.keep.off = true },
+        },
+        .Names(r) => {
+            if move r is .Ok(.Keys(names)) { h.left = move names; next_piece(mut h, mut c) } else { h.step = .Pick; h.problem = "The labels from last time cannot be read. Reload the page to try again." }
+        },
+        .Piece(r) => {
+            if move r is .Ok(.Value(.Some(bytes))) {
+                h.log.push(std.text.from_utf8_lossy(bytes))
+                let _: Option<str> = try h.left.remove(0u64)
+                next_piece(mut h, mut c)
+            } else { h.step = .Pick; h.problem = "The labels from last time cannot be read. Reload the page to try again." }
+        },
+        .GoOn => {
+            if h.step != .Back || h.sure { c.skip_draw(); return }
+            let .Some(start) = h.start.clone() else { return }
+            show_project(mut s, move start, mut c)
+            return
+        },
+        .Sure(on) => { if h.step != .Back { c.skip_draw(); return }; h.sure = on },
+        .Forget => {
+            if !h.sure { c.skip_draw(); return }
+            h.busy = true
+            c.idb_clear("", FILES)
+            c.idb_clear("forgotten", BASE)
+        },
+        // Starts clean, so that nothing of the old files is left in memory either.
+        .Forgotten => { c.reload(); c.skip_draw() },
+    }
+    s.home = .Some(move h)
+}
+
+priv fn begin(mut s: State, move h: Home, mut c: web.Cmds<Msg>) {
+    let .Some(p) = h.saved else { return }
+    show_project(mut s, zap.core.start_all(p.project, p.id, p.items, zap.core.Log {}), mut c)
+}
+
+priv fn next_piece(mut h: Home, mut c: web.Cmds<Msg>) {
+    if !h.left.is_empty() { c.idb_get("piece", BASE, h.left[0]); return }
+    let .Some(p) = h.saved.clone() else { return }
+    let log = zap.core.Log.in_order(h.log)
+    if !log.bad_lines.is_empty() { h.problem = "${counted(log.bad_lines.len(), "label")} from last time cannot be read. The others are here." }
+    h.start = .Some(zap.core.start_all(p.project, p.id, p.items, log))
+    h.saved = .None
+    h.log = ""
+    h.step = .Back
+}
+
+fn listen_home(h: Home, mut sub: web.Subs<Msg>) {
+    sub.files("texts") { move r => .Home(.Texts(move r)) }
+    sub.idb("project") { move r => .Home(.Opened(move r)) }
+    sub.idb("names") { move r => .Home(.Names(move r)) }
+    sub.idb("piece") { move r => .Home(.Piece(move r)) }
+    sub.idb("check") { move r => .Home(.Checked(move r)) }
+    sub.idb("written") { move r => .Home(.Written(move r)) }
+    sub.idb("forgotten") { move _r => .Home(.Forgotten) }
+    match h.step {
+        .Opening => {},
+        .Pick => sub.shortcut(LEAVE_KEY, .Leave),
+        .Ask => {
+            sub.shortcut("Enter", .Home(.Begin), web.ShortcutOptions { ctrl: true, ignore_inputs: false })
+            sub.shortcut("Escape", .Home(.Other), web.ShortcutOptions { ignore_inputs: false })
+        },
+        .Back => {
+            if h.sure {
+                sub.shortcut("y", .Home(.Forget))
+                sub.shortcut("Escape", .Home(.Sure(false)))
+            } else {
+                sub.shortcut("Enter", .Home(.GoOn))
+                sub.shortcut("Backspace", .Home(.Sure(true)))
+            }
+            sub.shortcut(LEAVE_KEY, .Leave)
+        },
+    }
+}
+
+// ── Drawing ─────────────────────────────────────────────────────────────────
+
+/// Where files are dropped or chosen. The input covers it, so dropping needs no code.
+priv fn draw_zone(mut v: web.View<Msg>, h: Home, big: bool) {
+    v.div(class: if big { "zone" } else { "zone small" }) { v =>
+        if big { v.h2 { v => v.text(if h.busy { "Reading your files" } else { "Drop your files here, or choose them" }) } }
+        if !big { v.text("Pictures or sounds missing? Choose them again") }
+        if big { v.p { v => v.text("Texts as CSV, TSV, JSON or plain text. Pictures, sounds and videos as they are.") } }
+        v.el("input", id: "pick", key: "pick", label: "Your files") { v =>
+            v.attr("type", "file")
+            v.attr("multiple", "")
+            if big { v.attr("data-fresh", "") }
+            if h.busy || h.step == .Opening { v.attr("disabled", "") }
+        }
+    }
+    v.el("input", id: "media", key: "media") { v =>
+        v.attr("type", "hidden")
+        v.on(web.INPUT) { e => .Some(.Home(.Media(e.value.clone()))) }
+    }
+    v.el("input", id: "texts", key: "texts") { v =>
+        v.attr("type", "file")
+        v.attr("multiple", "")
+        v.attr("hidden", "")
+        v.on_change { move _name => .Home(.TextsHere) }
+    }
+}
+
+priv fn draw_problem(mut v: web.View<Msg>, h: Home) {
+    v.div(class: "problem-room", role: "status") { v => if !h.problem.is_empty() { v.p(class: "problem") { v => v.text(h.problem) } } }
+}
+
+priv fn draw_demo_link(mut v: web.View<Msg>) {
+    v.link("/demo/", class: "second") { v => cap(mut v, LEAVE_KEY); v.text("Try a demo") }
+}
+
+priv fn draw_pick(mut v: web.View<Msg>, s: State, h: Home) {
+    v.h1 { v => v.text("Label your data without touching the mouse") }
+    v.p(class: "lead") { v => v.text("Sort texts, mark names, draw boxes on pictures, and mark moments in sounds and videos. Your files stay in this browser and are not sent anywhere.") }
+    draw_zone(mut v, h, true)
+    draw_problem(mut v, h)
+    if s.keep.off { v.p(class: "warning") { v => v.text("This browser does not let the page keep anything, as in some private windows. You can label, but download your labels before you close the tab.") } }
+    v.div(class: "or") { v =>
+        v.p { v => v.text("No data at hand?") }
+        draw_demo_link(mut v)
+    }
+}
+
+priv fn task_words(t: zap.core.Task) -> (str, str) {
+    match t {
+        .Classify => ("Label each one", "Choose a label for the whole item, such as a topic or a mood"),
+        .Spans => ("Mark parts of the text", "Such as names, places or dates"),
+        .Boxes => ("Draw boxes", "Around things in the picture"),
+        .Segments => ("Mark moments", "From when to when something is heard or seen"),
+    }
+}
+
+priv fn hint_for(t: zap.core.Task) -> str {
+    match t {
+        .Classify => "For example: Positive, Negative, Neutral",
+        .Spans => "For example: Person, Place, Date",
+        .Boxes => "For example: Car, Bicycle, Person",
+        .Segments => "For example: Speaker A, Speaker B, Music",
+    }
+}
+
+priv fn draw_tick(mut v: web.View<Msg>, key: str, text: str, on: bool, send: bool -> Msg) {
+    v.el("label", class: "choice") { v =>
+        v.checkbox(key, "", on, send)
+        v.span { v => v.text(text) }
+    }
+}
+
+priv fn draw_ask(mut v: web.View<Msg>, h: Home) {
+    let kinds = zap.core.kinds_of(h.items)
+    v.h1 { v => v.text(if h.found.project is .Some(p) { p.name.clone() } else { "What do you want to label?" }) }
+    v.section(class: "found") { v =>
+        v.h2 { v => v.text(reads(h)) }
+        if h.found.table is .Some(t) && !h.found.column.is_empty() {
+            let skipped = t.rows.len() - std.num.min(kinds.texts, t.rows.len())
+            v.el("label", class: "field") { v =>
+                v.span { v => v.text("Column with the texts") }
+                v.select(id: "column") { v =>
+                    v.on_change { move name => .Home(.Column(move name)) }
+                    for c in t.columns { if !c.is_empty() { v.option(c, c, c == h.found.column) } }
+                }
+            }
+            if h.found.texts.is_empty() && skipped > 0u64 { v.p { v => v.text("${counted(skipped, "row")} left out, because that column is empty there") } }
+        }
+        if !h.items.is_empty() {
+            let first = h.items[0]
+            let sample = if !first.image.is_empty() { first.image.clone() } else if !first.clip.is_empty() { first.clip.clone() } else { first.text.clone() }
+            v.p(class: if first.text.is_empty() { "sample path" } else { "sample" }, dir: .Auto) { v => v.text(shorten(sample, 220u64)) }
+        }
+        if !h.found.ignored.is_empty() {
+            let some = [h.found.ignored[i].clone() for i in 0..std.num.min(h.found.ignored.len(), 3u64)]
+            let more = h.found.ignored.len() - some.len()
+            v.p { v => v.text("Not used: ${std.text.join(some, ", ")}${if more > 0u64 { " and ${more} more" } else { "" }}") }
+        }
+    }
+    if h.found.project is .None {
+        let tasks = kinds.tasks()
+        if tasks.len() > 1u64 {
+            v.el("fieldset", class: "tasks") { v =>
+                v.el("legend") { v => v.text("What to do") }
+                for t in tasks {
+                    let (title, text) = task_words(t)
+                    v.el("label", class: "task") { v =>
+                        if t == h.task { v.class("on") }
+                        v.el("input", key: title) { v =>
+                            v.attr("type", "radio")
+                            v.attr("name", "task")
+                            if t == h.task { v.attr("checked", "") }
+                            v.on_change { move _x => .Home(.Task(t)) }
+                        }
+                        v.span { v => v.strong { v => v.text(title) }; v.text(text) }
+                    }
+                }
+            }
+        }
+        v.el("label", class: "field") { v =>
+            v.span { v => v.text("Labels, one per line or with commas") }
+            v.el("textarea", id: "labels", key: "labels") { v =>
+                v.attr("rows", "4")
+                v.attr("spellcheck", "false")
+                v.attr("aria-describedby", "labels-hint")
+                v.value(h.labels)
+                v.on(web.INPUT) { e => .Some(.Home(.Labels(e.value.clone()))) }
+            }
+        }
+        v.p(class: "field-hint", id: "labels-hint") { v => v.text(hint_for(h.task)) }
+        if h.task == .Classify { draw_tick(mut v, "multi", "An item can have several labels", h.multi) { on => .Home(.Multi(on)) } }
+        if kinds.clips > 0u64 { draw_tick(mut v, "transcribe", "Also type what is said", h.transcribe) { on => .Home(.Transcribe(on)) } }
+    }
+    draw_problem(mut v, h)
+    v.div(class: "buttons") { v =>
+        v.button_with("begin", .Home(.Begin), class: "first", disabled: h.busy) { v => cap(mut v, "Ctrl", true); cap(mut v, "Enter", true); v.text(if h.busy { "Storing your files" } else { "Start labelling" }) }
+        v.button_with("other", .Home(.Other), class: "second", disabled: h.busy) { v => cap(mut v, "Escape"); v.text("Choose other files") }
+    }
+}
+
+fn shorten(text: str, most: u64) -> str {
+    let n: u64 = 0u64
+    for i in 0..text.len() {
+        if (text.byte(i) & 0xC0u8) == 0x80u8 { continue }
+        if n == most { return "${text[0u64..i]}…" }
+        n += 1u64
+    }
+    text.clone()
+}
+
+priv fn draw_back(mut v: web.View<Msg>, h: Home) {
+    let .Some(start) = h.start else { return }
+    let (done, total) = (finished(start.marks), start.marks.len())
+    v.h1 { v => v.text("Welcome back") }
+    v.section(class: "found") { v =>
+        v.h2 { v => v.text(start.project.name) }
+        v.p { v => v.text("${done} of ${counted(total, "item")} finished. The files and labels are kept in this browser only, and browsers may clear them after a while. Download your labels when you are done.") }
+    }
+    if h.sure {
+        v.div(class: "warning", role: "alert") { v => v.text("Delete this project, its labels and the copies of its files from this browser? Your own files stay where they are. This cannot be undone.") }
+        v.div(class: "buttons") { v =>
+            v.button_with("forget", .Home(.Forget), class: "second danger", disabled: h.busy) { v => cap(mut v, "y"); v.text("Delete") }
+            v.button_with("stay", .Home(.Sure(false)), class: "second", disabled: h.busy) { v => cap(mut v, "Escape"); v.text("Keep it") }
+        }
+        return
+    }
+    v.div(class: "buttons") { v =>
+        v.button_with("go-on", .Home(.GoOn), class: "first") { v => cap(mut v, "Enter", true); v.text("Continue") }
+        v.button_with("sure", .Home(.Sure(true)), class: "second") { v => cap(mut v, "Backspace"); v.text("Delete and start over") }
+        draw_demo_link(mut v)
+    }
+    draw_problem(mut v, h)
+    let media = false
+    for l in start.items { if !l.item.image.is_empty() || !l.item.clip.is_empty() { media = true; break } }
+    if media { draw_zone(mut v, h, false) }
+}
+
+priv fn finished(marks: str) -> u64 {
+    let n: u64 = 0u64
+    for b in std.bytes.of_str(marks) { if !zap.core.is_open(b) { n += 1u64 } }
+    n
+}
+
+fn draw_home(s: State, h: Home, mut v: web.View<Msg>) {
+    v.main(class: "start home") { v =>
+        match h.step {
+            .Opening | .Pick => draw_pick(mut v, s, h),
+            .Ask => draw_ask(mut v, h),
+            .Back => draw_back(mut v, h),
+        }
+    }
+}
+
+/// The file of labels to download, its name and its kind.
+fn to_download(s: State, what: Download) -> (str, str, str) {
+    let all: Vec<zap.core.Loaded> = []
+    for i in s.session.items { if i is .Some(l) { all.push(l.clone()) } }
+    let p = s.session.project
+    let name = "${p.name}-labels"
+    match what {
+        .Csv => ("${name}.csv", zap.core.to_csv(p, all), "text/csv;charset=utf-8"),
+        .Jsonl => ("${name}.jsonl", zap.core.to_jsonl(all), "application/x-ndjson"),
+        .Coco => {
+            // The boxes know how big their picture is. A picture without boxes goes without a size.
+            let sizes: Vec<Option<zap.core.Size>> = []
+            for l in all {
+                let size: Option<zap.core.Size> = .None
+                for a in l.state.annotations {
+                    if a.image_width is .Some(w) && a.image_height is .Some(h) { size = .Some(zap.core.Size { width: w.value.to_u64(), height: h.value.to_u64() }) }
+                }
+                sizes.push(size)
+            }
+            ("${name}.json", zap.core.to_coco(p, all, sizes), "application/json")
+        },
+    }
+}
+
+fn draw_sheet(s: State, mut v: web.View<Msg>) {
+    let t = s.session.totals()
+    v.div(class: "scrim", key: "sheet") { v =>
+        v.div(class: "keys sheet", role: "dialog", label: "Download") { v =>
+            v.attr("aria-modal", "true")
+            v.div(class: "keys-top") { v =>
+                v.h2 { v => v.text("Download your labels") }
+                plain_button(mut v, "close", "action", .Sheet(false), false) { v => cap(mut v, "Escape"); v.text("Close") }
+            }
+            let left = s.session.len() - t.done
+            v.p { v => v.text(if t.done == 0u64 { "No item is finished yet. Accept one with Enter first." } else { "${counted(t.done, "finished item")}.${if left > 0u64 { " ${left} not finished, so left out." } else { "" }}" }) }
+            plain_button(mut v, "csv", "label", .Save(.Csv), t.done == 0u64) { v => cap(mut v, "1", false, true); v.span { v => v.text("CSV, for spreadsheets") } }
+            plain_button(mut v, "jsonl", "label", .Save(.Jsonl), t.done == 0u64) { v => cap(mut v, "2", false, true); v.span { v => v.text("JSONL, for programs") } }
+            if draws_boxes(s) { plain_button(mut v, "coco", "label", .Save(.Coco), t.done == 0u64) { v => cap(mut v, "3", false, true); v.span { v => v.text("COCO, for training on boxes") } } }
+        }
+    }
+}

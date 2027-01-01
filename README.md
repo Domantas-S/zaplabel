@@ -1,6 +1,6 @@
 # Zaplabel
 
-A fast, keyboard-driven tool for labelling text, images, audio and video. It runs on your own computer, and your data stays there.
+A fast, keyboard-driven tool for labelling text, images, audio and video. It runs on your own computer or in your browser, and your data stays there.
 
 > [!WARNING]
 > Zaplabel is at an early stage. You can label text, images, audio and video. Polygons and playback speed are not built yet. [PLAN.md](PLAN.md) shows what comes next.
@@ -127,13 +127,13 @@ scripts/build.sh
 ./target/zaplabel serve fixtures/messages
 ```
 
-Zaplabel is written in Blood, including the browser UI, which compiles to WebAssembly. The one exception is `public/video.js`, a small file that plays, pauses and seeks.
+Zaplabel is written in Blood, including the browser UI, which compiles to WebAssembly. There are two small exceptions: `public/video.js` plays, pauses and seeks, and `public/files.js` shows files that you pick on the website.
 
-The online demo is a folder of plain files, made from `demo/`. To build and try it:
+The website lets people label their own files without installing anything, and has a demo. Files and labels stay in the browser. It is a folder of plain files. To build and try it:
 
 ```sh
-scripts/build.sh && scripts/demo.sh
-./target/zaplabel-demo serve    # http://127.0.0.1:8546
+scripts/build.sh && scripts/site.sh
+./target/zaplabel-site serve    # http://127.0.0.1:8546
 ```
 
 | Folder | Contents |
@@ -144,7 +144,7 @@ scripts/build.sh && scripts/demo.sh
 | `server/` | Web server, datasets and saving |
 | `dev/` | Dev server with hot reload |
 | `e2e/` | Browser tests |
-| `demo/` | Examples for the online demo |
+| `site/` | The website: styles and demo examples |
 | `scripts/` | Building and packing |
 
 Before committing, run:

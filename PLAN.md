@@ -15,7 +15,7 @@ Update this file whenever a decision changes, so new sessions start with the rig
 - [x] 6. Audio and video segments (without playback speed)
 - [x] 7. Export and model suggestions
 - [ ] 8. Release
-- [ ] 9. Online demo (built, not deployed)
+- [ ] 9. Website: your own files, and a demo (built, not deployed)
 
 Pinned versions: Blood `0.0.29`, `blood-web` commit `cbeb26ddccb50a23d7de113132fde259622b6a6a`. Move both together, because each `blood-web` commit is tied to one Blood version.
 
@@ -25,9 +25,9 @@ Pinned versions: Blood `0.0.29`, `blood-web` commit `cbeb26ddccb50a23d7de113132f
 |---|---|---|
 | Language | Blood for everything: server, UI, import, export, tests | The point of the project |
 | Labelling UI | Runs in the browser, written in Blood with `blood-web` and compiled to WebAssembly | The browser still decodes images and plays media for us |
-| JavaScript | We write one small file, for video control only: play, pause, seek and read the current time. `blood-web` also ships its own small runtime, which is fine | `blood-web` cannot control or read a video, so marks made during playback were 0.1 to 0.4 s off in the risk test |
+| JavaScript | We write two small files. `public/video.js` is for video control only: play, pause, seek and read the current time. `public/files.js` is for the website only: it shows files that the visitor picked. `blood-web` also ships its own small runtime, which is fine | `blood-web` cannot control or read a video, so marks made during playback were 0.1 to 0.4 s off in the risk test. It also refuses the `blob:` addresses that picked files need |
 | Label storage | Append-only `labels.jsonl` | Simple undo, readable without our code, survives a Blood bug |
-| Deployment | Local tool bound to `127.0.0.1` | Data stays private, no network delay |
+| Deployment | Local tool bound to `127.0.0.1`. The website is plain files and keeps everything in the browser | Data stays private, no network delay |
 | Users in v1 | One annotator, no login | Keeps the first version small |
 
 Blood is early pre-alpha, with no compatibility promise before 1.0. Its TLS and cryptography are unaudited, so it must never face the internet directly. `blood-web` is also experimental and could change or disappear, so keep the label logic separate from the UI code.
@@ -46,10 +46,10 @@ wasm/                  browser entry point
 server/                the program: commands, HTTP, files, labels.jsonl, export
 dev/                   dev server with hot reload
 e2e/                   browser tests, driving Chromium from Blood
-public/                CSS, fonts, and the one JavaScript file, for video control
+public/                CSS, fonts, and the two JavaScript files: video control, and picked files
 scripts/               building and packing, also used by GitHub Actions
 .github/workflows/     tests on every push; downloads
-demo/                  examples for the online demo, and where they came from
+site/                  the website: styles, demo examples, and where they came from
 fixtures/              sample datasets, and scripts that make pictures and clips
 CLAUDE.md
 PLAN.md
@@ -79,7 +79,7 @@ scripts/build.sh e2e
 target/zaplabel-e2e --test keys --chrome PATH_TO_CHROMIUM
 ```
 
-Tests: `keys`, `offline`, `closed`, `missing`, `spans`, `boxes`, `whole`, `suggest`, `suggest-boxes`, `demo`, `clips`, `text`, `pictures`, `photos`. `demo` needs `scripts/demo.sh` first. The last four measure time, so run them one at a time with nothing else running. Build the app first. Screenshots go to `target/e2e/`.
+Tests: `keys`, `offline`, `closed`, `missing`, `spans`, `boxes`, `whole`, `suggest`, `suggest-boxes`, `site`, `own`, `own-media`, `clips`, `text`, `pictures`, `photos`. `site`, `own` and `own-media` need `scripts/site.sh` first. The last four measure time, so run them one at a time with nothing else running. Build the app first. Screenshots go to `target/e2e/`.
 
 Needs `wasm-ld` on the PATH (Ubuntu: `lld-18`, linked as `wasm-ld`). In a Codespace, Blood may refuse `/tmp/blood-locks-<uid>` because of an inherited ACL. Fix: `sudo apt-get install acl && setfacl -b -k /tmp/blood-locks-$(id -u)`.
 
@@ -402,28 +402,40 @@ One command, `zaplabel serve ./data`. GitHub Actions runs the tests and publishe
 - `zaplabel serve FOLDER` and `zaplabel export FOLDER FILE`. The program looks for `app.wasm` and `public/` next to itself, or one folder up in the repository.
 - A download is a folder, not a single file, because Blood cannot put files inside a program.
 - Linux needs glibc 2.34, because it is built on Ubuntu 24.04. `BLOOD_CPU=generic` makes it run on older processors too.
-- `test.yml` runs on every push: check, lint, unit tests and ten browser tests. The speed tests are left out, because shared machines are too uneven.
+- `test.yml` runs on every push: check, lint, unit tests and all browser tests except speed. Those are left out, because shared machines are too uneven.
 - `release.yml` builds and packs on Linux and macOS, unpacks the download elsewhere, and runs four browser tests on it. It runs when the packaging or the browser tests change, and for version tags.
 - The macOS program is not signed, so macOS blocks it until the user allows it.
 
 **To publish:** set `version` in `server/main.blood`, merge, then push a tag such as `v0.1.0`. This makes a draft release. Look at it on GitHub, then publish it there.
 
-### 9. Online demo
+### 9. Website
 
-A demo that anyone can try, on Netlify, made of plain files. It is in this repository because it is the normal app with one setting changed.
+A website for Netlify, made of plain files. The first page asks for the visitor's own files. "Try a demo" leads to six examples, for people with no data at hand. It is in this repository because it is the normal app with a setting changed.
 
 **Result:** built and tested locally, not deployed.
 
-- `scripts/demo.sh` writes the site to `target/demo`. `zaplabel-demo serve` shows it the way a web host would.
+- `scripts/site.sh` writes it to `target/site`. `zaplabel-site serve` shows it the way a web host would.
+
+**Your own files** (`Props.own`, `ui/home.blood`, `core/own.blood`)
+
+- Takes CSV, TSV, JSON, JSONL and text files, pictures, sounds and videos, or a dataset with its `zaplabel.json`. Nothing is sent to a server.
+- One project at a time, kept in the browser's database `zaplabel`: `project`, and the labels under `log/PROJECT/VISIT/NUMBER`, in pieces of up to 64 KB. Every visit writes only its own pieces, so two open tabs cannot overwrite each other. Loading sorts all events by time.
+- `blood-web` refuses `blob:` addresses, so it cannot show a picked picture. `public/files.js` does that, and keeps copies in the database `zaplabel-files`. The site's security policy allows `blob:` for pictures, sounds and videos. The program's does not.
+- Limits: 12 MB of text, 5000 text files, and no waveform for sounds above 60 MB. The browser decides how much it keeps in all, and may clear it, so the page tells people to download their labels.
+- Label keys cannot be `E` or `D`, which the website needs itself.
+- If the browser refuses to keep anything, the page says so and works until the tab is closed. This is not covered by a browser test.
+
+**Examples** (`Props.demo`, in `site/`)
+
 - `Props.demo` holds the example's folder. With it set, events are not sent, files are asked for by name, and the page shows `E` to go back to the examples. Nothing is kept: a reload starts over.
 - The end screen shows the visitor's own labels in the export format.
 - A plain file cannot work out a waveform for the part on screen. Each WAV has a `.wav.json` with 200 bars per second, and the app picks from those.
-- File names in `demo/` may only use a-z, 0-9, `-` and `.`. An example can have at most 50 items.
-- `demo/SOURCES.md` lists where the photos, sounds and video come from. All are CC0 or public domain.
+- File names in `site/` may only use a-z, 0-9, `-` and `.`. An example can have at most 50 items.
+- `site/SOURCES.md` lists where the photos, sounds and video come from. All are CC0 or public domain.
 - `_headers` carries the content security policy, in the format Netlify reads.
 
 **Still to check on the host:** jumping to a place in the video (needs range requests), and whether `app.wasm` is sent compressed.
 
 ## Not in v1
 
-Accounts, multiple annotators, agreement scores and cloud hosting. If a team needs it later, run it behind Caddy, which handles HTTPS and login.
+Accounts, multiple annotators, agreement scores, and a server that stores data for others. If a team needs it later, run it behind Caddy, which handles HTTPS and login.

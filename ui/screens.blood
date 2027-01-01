@@ -81,6 +81,9 @@ priv fn draw_status(s: State, mut v: web.View<Msg>) {
             v.text(" stops")
         } else if !s.demo.is_empty() {
             v.text("Demo: your labels stay in this tab")
+        } else if s.keep.off {
+            v.class("bad")
+            v.text("Not kept: download before you close")
         } else {
             v.text(if s.waiting { "Saving ${s.queue.len()}" } else { "All saved" })
         }
@@ -95,12 +98,13 @@ priv fn draw_header(s: State, mut v: web.View<Msg>) {
             let n = s.session.len()
             v.span(class: "count") { v => v.text("${std.num.min(s.session.at + 1u64, n)} / ${n}") }
             draw_status(s, mut v)
-            if !s.demo.is_empty() {
+            if s.own || !s.demo.is_empty() {
                 plain_button(mut v, "leave", "action", .Leave, false) { v =>
                     cap(mut v, LEAVE_KEY)
-                    v.text("Examples")
+                    v.text(if s.own { "Your data" } else { "Examples" })
                 }
             }
+            if s.own { plain_button(mut v, "sheet", "action", .Sheet(true), false) { v => cap(mut v, SHEET_KEY); v.text("Download") } }
             plain_button(mut v, "help", "action", .Do(.Help), false) { v =>
                 cap(mut v, s.session.project.keys.help)
                 v.text("Keys")
@@ -128,7 +132,9 @@ priv fn draw_pictures(s: State, mut v: web.View<Msg>) {
         if boxes && visible(s) { draw_caption(s, mut v) }
         let .Some(l) = s.session.now() else { return }
         if picture(s, s.session.at) is .Some(p) && p.failed {
-            let why = if p.found {
+            let why = if s.own {
+                "The file may be damaged, or this browser may no longer have it. Skip this item, or go back to your data and choose the files again."
+            } else if p.found {
                 "The file is in the dataset folder, but the browser cannot show it. It may be damaged. Replace it and try again, or skip this item."
             } else {
                 "The file could not be opened. Put it back in the dataset folder and try again, or skip this item and carry on."
@@ -219,8 +225,10 @@ priv fn draw_canvas(s: State, mut v: web.View<Msg>) {
         let id = "picture-${p.at}-${p.tries}"
         v.el("img", key: id, id: id) { v =>
             if p.at == s.session.at && !p.failed { v.class("now") } else if drawn_ahead(s, p) { v.class("soon") }
-            let src = file_url(s, "image", p.at)
-            v.attr("src", if p.tries == 0u64 { src } else { "${src}?try=${p.tries}" })
+            if s.own && s.session.items[p.at] is .Some(l) { v.attr("data-file", l.item.image) } else {
+                let src = file_url(s, "image", p.at)
+                v.attr("src", if p.tries == 0u64 { src } else { "${src}?try=${p.tries}" })
+            }
             v.attr("alt", "")
             // The current picture appears together with its labels. The others must not hold up a frame.
             v.attr("decoding", if p.at == s.session.at { "sync" } else { "async" })
@@ -364,7 +372,7 @@ priv fn draw_marks(s: State, mut v: web.View<Msg>) {
 
 /// The demo saves nothing, so it shows what Zaplabel would have written.
 priv fn draw_demo_end(s: State, done: u64, mut v: web.View<Msg>) {
-    v.p { v => v.text("This is a demo, so nothing was saved. Reload the page to start over.") }
+    v.p { v => v.text("This is a demo, so nothing was saved. Reload the page to start over, or go back and open your own files.") }
     if done == 0u64 { return }
     let all: Vec<zap.core.Loaded> = []
     for i in s.session.items { if i is .Some(l) { all.push(l.clone()) } }
@@ -385,7 +393,9 @@ priv fn draw_end(s: State, mut v: web.View<Msg>) {
         }
         if !s.demo.is_empty() { draw_demo_end(s, t.done, mut v); return }
         v.p { v =>
-            if s.queue.is_empty() {
+            if s.own && s.queue.is_empty() {
+                v.text("Your labels are in this browser only. Download them to use them elsewhere.")
+            } else if s.queue.is_empty() {
                 v.text("Every label is saved in ")
                 v.code { v => v.text("labels.jsonl") }
                 v.text(" in the dataset folder. You can close this tab.")
@@ -393,6 +403,7 @@ priv fn draw_end(s: State, mut v: web.View<Msg>) {
                 v.text("The last labels are still being saved. Do not close this tab yet.")
             }
         }
+        if s.own { plain_button(mut v, "end-sheet", "action", .Sheet(true), false) { v => cap(mut v, SHEET_KEY, true); v.text("Download your labels") } }
     }
 }
 
@@ -403,7 +414,7 @@ priv fn draw_unsaved(s: State, mut v: web.View<Msg>) {
             v.div { v =>
                 let one = s.queue.len() == 1u64
                 v.p(class: "title") { v => v.text(if one { "1 change is not saved yet" } else { "${s.queue.len()} changes are not saved yet" }) }
-                v.p { v => v.text("Zaplabel cannot reach its server and will keep trying. You can go on labelling, but do not close this tab.") }
+                v.p { v => v.text(if s.own { "This browser would not store your last labels. Zaplabel will keep trying. Download them before you close this tab." } else { "Zaplabel cannot reach its server and will keep trying. You can go on labelling, but do not close this tab." }) }
             }
             action_button(mut v, s, .Retry, "Try now")
         }
@@ -539,6 +550,10 @@ priv fn draw_help(s: State, mut v: web.View<Msg>) {
                             if !is_for_task(h.action) { draw_help_row(mut v, [h.key.clone()], h.what) }
                         }
                         if !s.demo.is_empty() { draw_help_row(mut v, [LEAVE_KEY], "Back to the examples") }
+                        if s.own {
+                            draw_help_row(mut v, [SHEET_KEY], "Download your labels")
+                            draw_help_row(mut v, [LEAVE_KEY], "Back to your data")
+                        }
                     }
                     v.h3 { v => v.text("At the end") }
                     v.dl { v =>
@@ -614,6 +629,7 @@ priv fn draw_speed(s: State, mut v: web.View<Msg>) {
 }
 
 pub fn draw(s: State, mut v: web.View<Msg>) {
+    if s.home is .Some(h) { draw_home(s, h, mut v); return }
     v.div(class: "app") { v =>
         draw_header(s, mut v)
         v.div(class: "body") { v =>
@@ -637,6 +653,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
             draw_rail(s, mut v)
         }
         if s.help { draw_help(s, mut v) }
+        if s.sheet { draw_sheet(s, mut v) }
         if s.dev { draw_speed(s, mut v) }
     }
 }

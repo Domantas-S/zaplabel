@@ -11,6 +11,8 @@ pub struct Props {
     /// For the public demo, which is only files: the folder of this example, such as `/messages`. Empty
     /// everywhere else.
     pub demo: str = ""
+    /// For the website: starts by asking for the visitor's own files.
+    pub own: bool = false
 }
 
 /// An event the server has not confirmed yet, and the item it belongs to.
@@ -38,6 +40,13 @@ pub struct State {
     pub session: zap.core.Session
     pub dataset: str = ""
     pub demo: str = ""
+    /// On the website, with the visitor's own files.
+    pub own: bool = false
+    /// The screen before labelling starts.
+    pub home: Option<Home> = .None
+    pub keep: Keep = Keep {}
+    /// The download dialog.
+    pub sheet: bool = false
     /// The app is running in the browser. Until then, the page is only the server's HTML.
     pub ready: bool = false
     pub queue: Vec<Unsent> = []
@@ -81,6 +90,9 @@ pub struct State {
     pub wave: Vec<u64> = []
     pub wave_of: str = ""
     pub wave_asked: Option<u64> = .None
+    /// Of the visitor's own sound: its bars, and its name.
+    pub bars: Vec<u64> = []
+    pub bars_of: str = ""
     pub seed: u64 = 0u64
     pub seq: u64 = 0u64
     pub dev: bool = false
@@ -92,7 +104,7 @@ pub struct State {
 
 /// The framework stores the state as bytes. JSON will do, because that only happens on hot reload.
 impl web.Wire for State {
-    fn schema() -> u64 { std.hash.xxh64(std.bytes.of_str("zap.ui.State:1"), 0u64) }
+    fn schema() -> u64 { std.hash.xxh64(std.bytes.of_str("zap.ui.State:2"), 0u64) }
     fn put(x: Self, mut out: web.WireOut) { out.str(std.json.encode(x)) }
     fn take(mut src: web.WireIn) -> Self fails { web.WireError } {
         let text = src.str()?
@@ -138,8 +150,15 @@ pub enum Msg {
     Warm(u64)
     Recover(Option<str>)
     TryAgain
-    /// Back to the demo's list of examples.
+    /// Back to the demo's list of examples, or to the website's first screen.
     Leave
+    Home(HomeMsg)
+    Kept(Result<web.IdbReply, web.IdbError>)
+    Sheet(bool)
+    Save(Download)
+    /// The sound on screen is ready to be read, and was read.
+    SoundHere
+    Sound(Result<Vec<web.FileData>, web.FileError>)
     StillWaiting
     Frame(web.FrameEvent)
     Painted(web.FrameEvent)
@@ -156,7 +175,8 @@ pub fn init(move p: Props) -> State {
         std.json.Bad { .. } => zap.core.Start { project: zap.core.Project { name: "", labels: [] } },
     }
     let dataset = start.dataset.clone()
-    let s = State { session: zap.core.Session.new(move start), dataset, dev: p.dev, demo: p.demo.clone() }
+    let s = State { session: zap.core.Session.new(move start), dataset, dev: p.dev, demo: p.demo.clone(), own: p.own }
+    if p.own { s.home = .Some(Home {}) }
     new_picker(mut s)
     new_clip(mut s)
     s
@@ -203,7 +223,7 @@ fn nudge_by(held: u64, scale: f64) -> f64 {
 priv fn stage_point(e: web.PointerEvent) -> zap.core.Point { zap.core.Point { x: e.local_x.to_f64(), y: e.local_y.to_f64() } }
 
 /// Starts at the first word when another text has come up.
-priv fn new_picker(mut s: State) {
+fn new_picker(mut s: State) {
     if !marks_spans(s) { return }
     let .Some(l) = s.session.now() else { return }
     if s.pick.at == s.session.at && !s.pick.words.is_empty() { return }
@@ -219,6 +239,7 @@ pub fn marks(s: State) -> Vec<zap.core.Annotation> {
 pub fn on_mount(mut s: State, env: web.Env, mut c: web.Cmds<Msg>) {
     s.ready = true
     s.seed = env.seed.0
+    if s.own { open_home(mut s, env, mut c); return }
     if s.demo.is_empty() { c.storage_get(storage_key(s)) }
     settle(mut s, mut c)
 }
@@ -226,7 +247,7 @@ pub fn on_mount(mut s: State, env: web.Env, mut c: web.Cmds<Msg>) {
 priv fn storage_key(s: State) -> str { "zaplabel-unsaved-${s.dataset}" }
 
 /// Asks for whatever the items around the current one still need.
-priv fn settle(mut s: State, mut c: web.Cmds<Msg>) {
+fn settle(mut s: State, mut c: web.Cmds<Msg>) {
     if s.paging is .None && !s.page_failed && s.session.missing() is .Some(first) {
         s.page_first = first
         s.paging = .Some(c.fetch(web.Request.get("/api/items?from=${first}&n=${zap.core.PAGE}").with_timeout(TIMEOUT)).raw())
@@ -237,12 +258,15 @@ priv fn settle(mut s: State, mut c: web.Cmds<Msg>) {
     for i in from..to {
         let .Some(l) = s.session.items[i] else { continue }
         if l.item.image.is_empty() || find_picture(s, i) is .Some(_) { continue }
+        // An own file is found by `public/files.js`, or never gets a size.
+        if s.own { s.pictures.push(Picture { at: i, check: 0u64, found: true }); continue }
         s.pictures.push(Picture { at: i, check: check_picture(s, i, mut c) })
     }
 }
 
-/// Only in the demo, so it is not in the table of hotkeys that a project can change.
+/// Only on the website, so it is not in the table of hotkeys that a project can change.
 const LEAVE_KEY: str = "e"
+const SHEET_KEY: str = "d"
 
 const TIMEOUT: std.time.Duration = std.time.seconds(5)
 
@@ -290,14 +314,16 @@ fn save(mut s: State, move e: Option<zap.core.Event>, at: u64, mut c: web.Cmds<M
 
 priv fn send_next(mut s: State, mut c: web.Cmds<Msg>) {
     if s.sending is .Some(_) || s.queue.is_empty() || s.queue[0].event.time.is_empty() { return }
+    if s.own && !s.keep.off { keep_event(mut s, mut c); return }
     // The demo has no server. What the user did stays in this tab, and a reload starts over.
-    if !s.demo.is_empty() { saved(mut s, true, mut c); return }
+    if s.own || !s.demo.is_empty() { saved(mut s, true, mut c); return }
     let req = web.Request.post("/api/events", .Json(std.json.encode(s.queue[0].event))).with_timeout(TIMEOUT)
     s.sending = .Some(c.fetch(move req).raw())
 }
 
 /// Keeps unsaved labels in the browser's storage while saving fails, in case the tab is closed.
 priv fn store(mut s: State, mut c: web.Cmds<Msg>) {
+    if s.own { return }
     if s.failed && !s.queue.is_empty() {
         c.storage_set(storage_key(s), std.json.encode(s.queue))
         s.stored = true
@@ -307,7 +333,7 @@ priv fn store(mut s: State, mut c: web.Cmds<Msg>) {
     }
 }
 
-priv fn saved(mut s: State, ok: bool, mut c: web.Cmds<Msg>) {
+fn saved(mut s: State, ok: bool, mut c: web.Cmds<Msg>) {
     s.sending = .None
     s.failed = !ok
     if ok && !s.queue.is_empty() { let _: Option<Unsent> = try s.queue.remove(0u64) }
@@ -444,13 +470,14 @@ priv fn retry_picture(mut s: State, mut c: web.Cmds<Msg>) {
     let .Some(i) = find_picture(s, s.session.at) else { return }
     if !s.pictures[i].failed { return }
     let tries = s.pictures[i].tries + 1u64
+    if s.own { s.pictures[i] = Picture { at: s.session.at, check: 0u64, found: true, tries }; return }
     s.pictures[i] = Picture { at: s.session.at, check: check_picture(s, s.session.at, mut c), tries }
 }
 
 pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
     let at = s.session.at
     match msg {
-        .Do(_) | .Choose(_) | .Mark(_) | .PreviousMark | .Review(_) | .Down(_) | .Up | .Rested | .Track(_, _) | .StopTyping | .Typing(false) => {
+        .Do(_) | .Choose(_) | .Mark(_) | .PreviousMark | .Review(_) | .Down(_) | .Up | .Rested | .Track(_, _) | .StopTyping | .Typing(false) | .Sheet(_) | .Leave => {
             keep_words(mut s, mut c)
             if msg is .Up { s.boxer.release(marks(s)) }
             place_box(mut s, mut c)
@@ -458,6 +485,21 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         _ => {},
     }
     match move msg {
+        .Home(m) => { on_home(mut s, move m, mut c); return },
+        .Kept(r) => event_kept(mut s, r is .Ok(_), mut c),
+        .Sheet(on) => { if s.help { c.skip_draw(); return }; s.sheet = on },
+        .Save(what) => {
+            if s.session.totals().done == 0u64 { c.skip_draw(); return }
+            let (name, text, mime) = to_download(s, what)
+            c.download_text(name, text, mime)
+            s.sheet = false
+            s.hint = "Downloaded ${name}"
+        },
+        .SoundHere => { c.read_files("sound", .Select("#sound"), web.ReadFilesOptions { max_bytes: MOST_SOUND, max_files: 1u32 }); c.skip_draw() },
+        .Sound(r) => if move r is .Ok(files) && files.len() == 1u64 {
+            s.bars = zap.core.fine_bars(files[0].bytes)
+            s.bars_of = files[0].name.clone()
+        },
         .Do(a) => {
             if s.recovering { c.skip_draw(); return }
             s.hint = ""
@@ -564,7 +606,13 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
             c.clock("stamp")
         },
         .TryAgain => try_again(mut s, mut c),
-        .Leave => c.load("/"),
+        .Leave => {
+            if !s.own { c.load("/demo/") } else if s.home is .Some(h) { if h.busy { c.skip_draw() } else { c.load("/demo/") } } else if s.queue.is_empty() {
+                if s.keep.off { s.hint = "Leaving would lose your labels. Download them first" } else { c.load("/") }
+            } else {
+                s.hint = "Still saving your last labels. Try again in a moment"
+            }
+        },
         .StillWaiting => s.waiting = true,
         .Frame(f) => { s.waited_ms = f.dt_ms; c.request_frame("painted"); c.skip_draw() },
         .Painted(f) => {
@@ -587,6 +635,19 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
 }
 
 pub fn listen(s: State, mut sub: web.Subs<Msg>) {
+    if s.home is .Some(h) { listen_home(h, mut sub); return }
+    if s.own {
+        sub.idb("kept") { move r => .Kept(move r) }
+        sub.files("sound") { move r => .Sound(move r) }
+    }
+    if s.sheet {
+        sub.shortcut("1", .Save(.Csv))
+        sub.shortcut("2", .Save(.Jsonl))
+        if draws_boxes(s) { sub.shortcut("3", .Save(.Coco)) }
+        for key in ["Escape", SHEET_KEY] { sub.shortcut(key, .Sheet(false)) }
+        listen_saving(s, mut sub)
+        return
+    }
     for h in s.session.project.keys.table(s.session.project) {
         let held = h.action == .Next || h.action == .Previous
         sub.shortcut(h.key, .Do(h.action), web.ShortcutOptions { repeat: held })
@@ -622,7 +683,8 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
             sub.shortcut(s.session.project.keys.next_mark, .PreviousMark, web.ShortcutOptions { shift: true })
         }
     }
-    if !s.demo.is_empty() { sub.shortcut(LEAVE_KEY, .Leave) }
+    if s.own || !s.demo.is_empty() { sub.shortcut(LEAVE_KEY, .Leave) }
+    if s.own { sub.shortcut(SHEET_KEY, .Sheet(true)) }
     listen_clip(s, mut sub)
     if !s.pictures.is_empty() && visible(s) && s.warm != .Some(s.session.at) {
         sub.after("warm-${s.session.at}", std.time.millis(30), .Warm(s.session.at))
@@ -633,11 +695,9 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
         if s.held > 0u64 { sub.after("released-${s.nudges}", std.time.millis(90), .Released) }
         if s.nudges > 0u64 { sub.after("rested-${s.nudges}", std.time.millis(400), .Rested) }
     }
-    sub.clock("stamp") { t => .Stamp(t) }
+    listen_saving(s, mut sub)
     sub.storage(storage_key(s)) { move v => .Recover(move v) }
     sub.responses { id, move r => .Reply(id.raw(), move r) }
-    if !s.queue.is_empty() && !s.waiting { sub.after("waiting", std.time.millis(300), .StillWaiting) }
-    if s.failed || s.page_failed { sub.after("again", std.time.seconds(2), .TryAgain) }
     for p in s.pictures {
         // The image element is there only once the file is found. A listener set up earlier finds nothing.
         if p.shown || !p.found { continue }
@@ -649,6 +709,13 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
         sub.frame("frame") { f => .Frame(f) }
         sub.frame("painted") { f => .Painted(f) }
     }
+}
+
+/// What has to go on behind a dialog too.
+priv fn listen_saving(s: State, mut sub: web.Subs<Msg>) {
+    sub.clock("stamp") { t => .Stamp(t) }
+    if !s.queue.is_empty() && !s.waiting { sub.after("waiting", std.time.millis(300), .StillWaiting) }
+    if s.failed || s.page_failed { sub.after("again", std.time.seconds(2), .TryAgain) }
 }
 
 priv fn is_sign(key: str) -> bool {

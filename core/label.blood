@@ -116,6 +116,25 @@ pub fn Log.add(mut log: Log, move e: Event) -> bool {
 
 pub fn Log.state(log: Log, item_id: str) -> ItemState { log.states.get_cloned(item_id) ?? ItemState {} }
 
+priv fn before_z(time: str) -> str { if time.ends_with("Z") { time[0u64..time.len() - 1u64].clone() } else { time.clone() } }
+
+/// Rebuilds the log from events that several visits wrote, by when each thing was done.
+pub fn Log.in_order(text: str) -> Log {
+    let log = Log {}
+    let all: Vec<Event> = []
+    let n: u64 = 0u64
+    for line in text.split("\n") {
+        n += 1u64
+        if line.is_empty() { continue }
+        let e: Option<Event> = try { std.json.decode<Event>(line)? }
+        if move e is .Some(x) { all.push(move x) } else { log.bad_lines.push(n) }
+    }
+    // Without the Z, because a whole second has no fraction: "05Z" would come after "05.5Z".
+    all.sort_by { a, b => before_z(a.time).cmp(before_z(b.time)) }
+    for e in all { let _ = log.add(e.clone()) }
+    log
+}
+
 /// Rebuilds the log from the file's bytes. A line cut short by a crash is skipped and reported.
 pub fn Log.parse(bytes: [u8]) -> Log {
     let log = Log {}

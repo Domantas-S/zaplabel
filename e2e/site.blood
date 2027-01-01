@@ -1,4 +1,4 @@
-/// The public demo, served as plain files. Every example must work without the Zaplabel server.
+/// The examples on the website, served as plain files. Each must work without the Zaplabel server.
 namespace zap.e2e
 
 priv fn open_example(mut t: Tab, s: Server, name: str)
@@ -8,10 +8,11 @@ priv fn open_example(mut t: Tab, s: Server, name: str)
     t.wait("your labels stay in this tab")?
 }
 
-fn test_demo(mut t: Tab, s: Server, shots: str)
+fn test_site(mut t: Tab, s: Server, shots: str)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, tls.Tls } fails { Failed }
 {
-    t.wait("Label data without touching the mouse")?
+    t.go("http://127.0.0.1:${s.port}/demo/")?
+    t.wait("Try Zaplabel with an example")?
     t.shot("${shots}/demo.png")?
     t.shot("${shots}/demo-dark.png", "dark")?
 
@@ -33,7 +34,7 @@ fn test_demo(mut t: Tab, s: Server, shots: str)
     t.wait("Billing")?
     t.shot("${shots}/demo-end.png")?
     t.key("e")?
-    t.wait("Label data without touching the mouse")?
+    t.wait("Try Zaplabel with an example")?
     // Nothing is kept.
     open_example(mut t, s, "messages")?
     t.wait("1 / 12")?
@@ -86,6 +87,6 @@ fn test_demo(mut t: Tab, s: Server, shots: str)
     t.wait("1 on this item")?
     t.shot("${shots}/demo-film.png")?
 
-    t.go("http://127.0.0.1:${s.port}/")?
-    t.wait("Label data without touching the mouse")?
+    t.go("http://127.0.0.1:${s.port}/demo/")?
+    t.wait("Try Zaplabel with an example")?
 }

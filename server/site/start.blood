@@ -1,5 +1,5 @@
-/// The demo's start page. Plain HTML: it needs no app.
-namespace zap.server.demo
+/// The list of examples. Plain HTML: it needs no app.
+namespace zap.server.site
 
 pub struct Example {
     pub folder: str
@@ -85,8 +85,9 @@ priv fn draw_preview(mut v: web.View<()>, folder: str, wave: [u64]) {
 /// `wave` is the loudness of the first recording, for its preview.
 pub fn start_page(wave: [u64]) -> Vec<u8> {
     page("Zaplabel demo") { v =>
-        v.h1 { v => v.text("Label data without touching the mouse") }
-        v.p(class: "lead") { v => v.text("${ABOUT} Pick an example and try it. Your labels stay in your browser, and reloading the page starts over.") }
+        v.h1 { v => v.text("Try Zaplabel with an example") }
+        v.p(class: "lead") { v => v.text("Your labels stay in your browser, and reloading the page starts over.") }
+        v.p(class: "own") { v => v.link("/", class: "second") { v => v.text("Use your own files") } }
         v.p(class: "small-screen") { v => v.text("Zaplabel is made for a keyboard. On a phone you can look around, but it works best on a computer.") }
         v.ul(class: "examples") { v =>
             for x in EXAMPLES {
@@ -118,13 +119,13 @@ pub fn start_page(wave: [u64]) -> Vec<u8> {
 }
 
 pub fn missing_page() -> Vec<u8> {
-    page("Page not found - Zaplabel demo") { v =>
+    page("Page not found - Zaplabel") { v =>
         v.h1 { v => v.text("This page does not exist") }
-        v.p(class: "lead") { v => v.link("/") { v => v.text("Go to the examples") } }
+        v.p(class: "lead") { v => v.link("/") { v => v.text("Go to the start") } }
     }
 }
 
-/// What it is, where it came from, and under which terms. `demo/SOURCES.md` says more.
+/// What it is, where it came from, and under which terms. `site/SOURCES.md` says more.
 priv const CREDITS: [(str, str, str); 6] = [
     ("Tram in Kassel", "https://commons.wikimedia.org/wiki/File:Tram_Kassel_460A.jpg", "AlfvanBeem, CC0"),
     ("Cyclists in Gellik", "https://commons.wikimedia.org/wiki/File:Cyclists_on_Wijerdijk,_Gellik,_Lanaken,_2025.jpg", "DimiTalen, CC0"),

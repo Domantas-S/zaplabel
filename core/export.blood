@@ -212,7 +212,7 @@ priv fn be(b: [u8], at: u64, n: u64) -> u64 {
     v
 }
 
-priv fn le(b: [u8], at: u64, n: u64) -> u64 {
+fn le(b: [u8], at: u64, n: u64) -> u64 {
     let v: u64 = 0u64
     for i in 0..n { v = v * 256u64 + b[at + n - 1u64 - i].to_u64() }
     v

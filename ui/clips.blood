@@ -71,6 +71,12 @@ fn ask_wave(mut s: State, mut c: web.Cmds<Msg>) {
     if s.wave_asked is .Some(_) { return }
     let want = wave_wanted(s)
     if want.is_empty() || want == s.wave_of { return }
+    if s.own {
+        if s.bars_of != clip_path(s) { return }
+        s.wave = zap.core.peaks_between(s.bars, s.clip.from, s.clip.from + s.clip.shown())
+        s.wave_of = move want
+        return
+    }
     s.wave_asked = .Some(c.fetch(web.Request.get(want).with_timeout(TIMEOUT)).raw())
     s.wave_of = move want
 }
@@ -137,8 +143,10 @@ priv fn draw_players(s: State, mut v: web.View<Msg>) {
         let key = "clip-${i}-${tries}"
         v.el("video", key: key) { v =>
             v.class(if now { "now" } else { "soon" })
-            let src = file_url(s, "clip", i)
-            v.attr("src", if tries == 0u64 { src } else { "${src}?try=${tries}" })
+            if s.own { v.attr("data-file", l.item.clip) } else {
+                let src = file_url(s, "clip", i)
+                v.attr("src", if tries == 0u64 { src } else { "${src}?try=${tries}" })
+            }
             v.attr("preload", "auto")
             v.attr("playsinline", "")
             v.attr("tabindex", "-1")
@@ -146,6 +154,16 @@ priv fn draw_players(s: State, mut v: web.View<Msg>) {
             v.attr("data-play", if s.clip.playing { "1" } else { "0" })
             v.attr("data-to", "${s.clip.target}")
             v.attr("data-jump", "${s.clip.jumps}")
+        }
+    }
+    // To read it for the waveform.
+    if s.own && has_wave(s) {
+        let key = "sound-${s.session.at}"
+        v.el("input", id: "sound", key: key) { v =>
+            v.attr("type", "file")
+            v.attr("hidden", "")
+            v.attr("data-file", clip_path(s))
+            v.on_change { move _name => .SoundHere }
         }
     }
     v.el("input", id: "clip-time", key: "clip-time") { v =>

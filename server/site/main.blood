@@ -1,20 +1,21 @@
-/// Makes the public demo: a folder of plain files that any web host can serve. Each example is the normal
-/// labelling page with `demo` set, so labels stay in the visitor's tab.
-namespace zap.server.demo
+/// Makes the website: a folder of plain files that any web host can serve. The first page asks for the
+/// visitor's own files, which stay in their browser. Under /demo/ are examples: each is the normal labelling
+/// page with `demo` set, so labels stay in the tab.
+namespace zap.server.site
 
 @derive(cli.Command)
-@cli.Command(name: "zaplabel-demo")
+@cli.Command(name: "zaplabel-site")
 pub enum Command {
     @cli.Command(help: "Write the site")
     Build {
-        @cli.Command(positional: true, help: "Folder with the examples", default: "demo")
+        @cli.Command(positional: true, help: "Folder with the examples", default: "site")
         from: str
-        @cli.Command(positional: true, help: "New folder for the site", default: "target/demo")
+        @cli.Command(positional: true, help: "New folder for the site", default: "target/site")
         to: str
     }
     @cli.Command(help: "Show a finished site on 127.0.0.1, the way a web host would")
     Serve {
-        @cli.Command(positional: true, help: "The site", default: "target/demo")
+        @cli.Command(positional: true, help: "The site", default: "target/site")
         folder: str
         @cli.Command(long: "port", help: "Port on 127.0.0.1 (0 picks a free one)", default: "8546")
         port: u16
@@ -23,6 +24,11 @@ pub enum Command {
         @cli.Command(long: "dev", help: "Ignored; the browser tests pass it", hidden: true)
         dev: bool
     }
+}
+
+/// The program's policy, and pictures, sounds and videos that `public/files.js` takes from the visitor's files.
+priv fn policy() -> str {
+    zap.server.CSP.replace("img-src 'self'", "img-src 'self' blob:").replace("media-src 'self'", "media-src 'self' blob:")
 }
 
 /// Names that go into addresses as they are.
@@ -50,7 +56,7 @@ priv fn write_example(x: Example, from: str, to: str) needs { std.sys.Fs } fails
         if !is_plain(file) { fail zap.core.Problem { text: "${x.folder}/${file}: use only a-z, 0-9, - and . in file names" } }
         let (source, target) = (std.path.join(data.dir, file), "${to}/${x.folder}/${file}")
         copy(source, target)?
-        if file.ends_with(".wav") { put("${target}.json", std.bytes.of_str(std.json.encode(zap.server.fine_peaks(source)?)))? }
+        if file.ends_with(".wav") { put("${target}.json", std.bytes.of_str(std.json.encode(zap.core.fine_bars(std.sys.Fs.read(source)?))))? }
     }
     let start = zap.server.first_page(zap.server.Stored { data: move data, log: zap.core.Log {}, path: "" })
     put("${to}/${x.folder}/index.html", zap.server.document(start, false, "/${x.folder}"))?
@@ -58,7 +64,7 @@ priv fn write_example(x: Example, from: str, to: str) needs { std.sys.Fs } fails
 
 /// Security and caching, in the format of Netlify and Cloudflare Pages.
 priv fn headers() -> str {
-    let out = "/*\n  Content-Security-Policy: ${zap.server.CSP}\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n"
+    let out = "/*\n  Content-Security-Policy: ${policy()}\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n"
     // Only these names change with their contents.
     for a in web.runtime.all() { out.push("/assets/${a.hashed_name}\n  Cache-Control: public, max-age=31536000, immutable\n") }
     out
@@ -75,19 +81,21 @@ priv fn build(from: str, to: str) needs { std.sys.Fs, std.sys.Process } fails { 
         put("${to}/assets/${a.hashed_name}", std.bytes.of_str(file.body))?
     }
     copy(files.wasm, "${to}/assets/app.wasm")?
-    for f in ["app.css", "video.js"] { copy("${files.public_dir}/${f}", "${to}/assets/${f}")? }
+    for f in ["app.css", "video.js", "files.js"] { copy("${files.public_dir}/${f}", "${to}/assets/${f}")? }
     for f in zap.server.FONTS { copy("${files.public_dir}/fonts/${f}", "${to}/assets/${f}")? }
     copy("${files.public_dir}/fonts/LICENSE.txt", "${to}/assets/fonts-license.txt")?
     for f in ["start.css", "icon.svg"] { copy("${from}/${f}", "${to}/assets/${f}")? }
     // Fewer, wider bars than on the timeline, because the card is small.
-    let fine = zap.server.fine_peaks("${from}/recording/1-apollo-13.wav")?
+    let fine = zap.core.fine_bars(std.sys.Fs.read("${from}/recording/1-apollo-13.wav")?)
     let wave: Vec<u64> = []
     for i in 0..fine.len() {
         if i % 24u64 == 0u64 { wave.push(0u64) }
         let last = wave.len() - 1u64
         wave[last] = std.num.max(wave[last], fine[i])
     }
-    put("${to}/index.html", start_page(wave))?
+    put("${to}/demo/index.html", start_page(wave))?
+    let none = zap.core.Start { project: zap.core.Project { name: "" }, dataset: "", marks: "", items: [] }
+    put("${to}/index.html", zap.server.document(none, false, "", true))?
     put("${to}/404.html", missing_page())?
     put("${to}/_headers", std.bytes.of_str(headers()))?
 }
@@ -106,7 +114,7 @@ pub layer Files: http.App needs { Folder, std.sys.Fs } {
         let path = req.param(0u64) ?? ""
         if path.is_empty() || path.ends_with("/") { path.push("index.html") }
         http.StaticReply.into_response(http.open_static_file(std.path.OsPath.from_str(Folder.path()), path, req), 268_435_456u64)
-            .with_header("Content-Security-Policy", zap.server.CSP)
+            .with_header("Content-Security-Policy", policy())
     }
 }
 
@@ -116,7 +124,7 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
         let command = cli.parse_self<Command>() catch { u => return cli.report(move u) }
         try {
             match command {
-                .Build { from, to } => { build(from, to)?; std.sys.Stdio.eprintln("zaplabel-demo: wrote ${to}") },
+                .Build { from, to } => { build(from, to)?; std.sys.Stdio.eprintln("zaplabel-site: wrote ${to}") },
                 .Serve { folder, port, port_file, .. } => {
                     provide {
                         Folder.At(std.sys.Fs.resolve(folder)?), Files, http.Exchange.FromApp,
@@ -126,8 +134,8 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
             }
             0u8
         } catch {
-            zap.core.Problem { text } => { std.sys.Stdio.eprintln("zaplabel-demo: ${text}"); 1u8 },
-            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("zaplabel-demo: cannot read or write ${path}"); 1u8 },
+            zap.core.Problem { text } => { std.sys.Stdio.eprintln("zaplabel-site: ${text}"); 1u8 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("zaplabel-site: cannot read or write ${path}"); 1u8 },
             _ => ?,
         }
     }

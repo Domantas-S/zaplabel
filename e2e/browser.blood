@@ -162,6 +162,49 @@ pub fn Tab.shot(mut t: Tab, path: str, theme: str = "light")
     std.sys.Fs.write(path, png) catch { _ => fail Failed { what: "could not write ${path}" } }
 }
 
+/// Presses a key with Ctrl held.
+pub fn Tab.ctrl(mut t: Tab, key: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    for kind in ["rawKeyDown", "keyUp"] { let _ = t.call("Input.dispatchKeyEvent", "{\"type\":\"${kind}\",\"key\":\"${key}\",\"modifiers\":2}")? }
+}
+
+/// The DevTools number of the first element matching `selector`.
+priv fn Tab.node(mut t: Tab, selector: str) -> u64
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    let root: Option<u64> = try { std.json.Cursor.new(std.bytes.of_str(t.call("DOM.getDocument", "{\"depth\":0}")?)).field("root")?.field("nodeId")?.as_u64()? }
+    let found = t.call("DOM.querySelector", "{\"nodeId\":${root ?? 0u64},\"selector\":\"${selector}\"}")?
+    let node: Option<u64> = try { std.json.Cursor.new(std.bytes.of_str(found)).field("nodeId")?.as_u64()? }
+    node ?? 0u64
+}
+
+/// Chooses files, as the browser's own file dialog would.
+pub fn Tab.pick(mut t: Tab, selector: str, paths: [str])
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, tls.Tls } fails { Failed }
+{
+    let full: Vec<str> = []
+    for p in paths { full.push(std.sys.Fs.resolve(p) catch { _ => fail Failed { what: "no file ${p}" } }) }
+    let node = t.node(selector)?
+    let _ = t.call("DOM.setFileInputFiles", "{\"nodeId\":${node},\"files\":${std.json.encode(full)}}")?
+}
+
+/// Puts the keyboard focus on an element.
+pub fn Tab.focus(mut t: Tab, selector: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    let node = t.node(selector)?
+    let _ = t.call("DOM.focus", "{\"nodeId\":${node}}")?
+}
+
+/// Saves downloads in `folder` instead of asking.
+pub fn Tab.downloads_to(mut t: Tab, folder: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, tls.Tls } fails { Failed }
+{
+    let full = std.sys.Fs.resolve(folder) catch { _ => fail Failed { what: "no folder ${folder}" } }
+    let _ = t.call("Browser.setDownloadBehavior", "{\"behavior\":\"allow\",\"downloadPath\":${std.json.encode(full)}}")?
+}
+
 /// Types text into the field that has the focus.
 pub fn Tab.type_text(mut t: Tab, text: str)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
@@ -173,10 +216,8 @@ pub fn Tab.type_text(mut t: Tab, text: str)
 pub fn Tab.place(mut t: Tab, selector: str) -> [f64; 4]
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
 {
-    let root: Option<u64> = try { std.json.Cursor.new(std.bytes.of_str(t.call("DOM.getDocument", "{\"depth\":0}")?)).field("root")?.field("nodeId")?.as_u64()? }
-    let found = t.call("DOM.querySelector", "{\"nodeId\":${root ?? 0u64},\"selector\":\"${selector}\"}")?
-    let node: Option<u64> = try { std.json.Cursor.new(std.bytes.of_str(found)).field("nodeId")?.as_u64()? }
-    let model = t.call("DOM.getBoxModel", "{\"nodeId\":${node ?? 0u64}}")?
+    let node = t.node(selector)?
+    let model = t.call("DOM.getBoxModel", "{\"nodeId\":${node}}")?
     let q: Option<Vec<f64>> = try {
         let list = std.json.Cursor.new(std.bytes.of_str(model)).field("model")?.field("content")?
         let out: Vec<f64> = []

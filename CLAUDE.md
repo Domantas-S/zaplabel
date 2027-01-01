@@ -18,7 +18,9 @@ Read `PLAN.md` before starting work. It holds the decisions, data format and cur
 
 - Do not write JavaScript or TypeScript, including inline scripts, test scripts and build scripts. Do not add npm, Bun or Vite.
 - CSS is fine. So is the JavaScript runtime that `blood-web` ships, but do not edit it.
-- One exception, approved by the user: a single small JavaScript file for video control (play, pause, seek, read the current time), `public/video.js`. Nothing else goes in it.
+- Two exceptions, approved by the user. Nothing else goes in either file:
+  - `public/video.js`, a small file for video control (play, pause, seek, read the current time).
+  - `public/files.js`, a small file for the website that shows pictures, sounds and videos the visitor picked. It sends nothing to a server.
 - If something seems impossible without JavaScript, stop and ask. Do not add it yourself.
 
 ## blood-web
@@ -75,5 +77,5 @@ Approved in step 2: [Zaplabel labelling screens](https://claude.ai/artifact/6Hgm
 - **Spacing:** steps of 4 px. 24 px page edge, 16 px rail edge, 8 px between rail rows. Label rows 48 px high, other targets at least 44 px.
 - **Corners:** 10 px buttons and label rows, 6 px keycaps and segments, 4 px pictures, 14 px dialogs.
 - **Suggestions (added in step 7, not in the approved screens):** a line above the labels says where they came from. A label that is suggested but not accepted has a dashed outline.
-- **Demo (added in step 9, not in the approved screens):** a start page with one card per example, in `demo/start.css`. In an example, the status says that labels stay in the tab, and `E Examples` sits next to `? Keys`.
+- **Website (added in step 9, not in the approved screens):** the first page is for the visitor's own files, with "Try a demo" second. The demo page has one card per example. Styles are in `site/start.css`. With own files, `E Your data` and `D Download` sit next to `? Keys`. In an example, the status says that labels stay in the tab, and `E Examples` sits next to `? Keys`.
 - **Progress strip:** one cell per item. Current is tall ink, done is muted, to do is a low cell, flagged is yellow with an ink edge, skipped is hollow, unsaved is red.

@@ -86,7 +86,7 @@ pub fn Project.check_keys(mut p: Project) fails { Problem } {
 }
 
 /// The browser does not tell `a` from `A` in hotkeys.
-priv fn lower(key: str) -> str { if key.len() == 1u64 { std.text.ascii_lower_str(key) } else { key.clone() } }
+fn lower(key: str) -> str { if key.len() == 1u64 { std.text.ascii_lower_str(key) } else { key.clone() } }
 
 /// One thing to label: a text, or an image file in the dataset folder.
 @derive(Eq, Show, std.Json)
@@ -155,8 +155,8 @@ pub fn parse_jsonl(bytes: [u8]) -> Vec<Item> fails { Problem } {
     items
 }
 
-/// Rows of a CSV file. Quoted fields may hold commas, line breaks and doubled quotes.
-priv fn csv_rows(text: str) -> Vec<Vec<str>> {
+/// Rows of a CSV file. Quoted fields may hold separators, line breaks and doubled quotes.
+fn csv_rows(text: str, separator: u8 = ',') -> Vec<Vec<str>> {
     let rows: Vec<Vec<str>> = []
     let row: Vec<str> = []
     let field = std.bytes.Bytes.new()
@@ -176,7 +176,7 @@ priv fn csv_rows(text: str) -> Vec<Vec<str>> {
             }
         } else if c == '"' {
             quoted = true
-        } else if c == ',' || c == '\n' {
+        } else if c == separator || c == '\n' {
             row.push(std.text.from_utf8_lossy(field.view_of()))
             field.clear()
             if c == '\n' { rows.push(std.mem.take(mut row)) }

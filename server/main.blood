@@ -67,25 +67,28 @@ priv fn is_font(name: str) -> bool {
 }
 
 /// The labelling page. `demo` is the folder of an example in the public demo, and empty otherwise.
-pub fn document(start: zap.core.Start, dev: bool, demo: str) -> Vec<u8> {
+pub fn document(start: zap.core.Start, dev: bool, demo: str = "", own: bool = false) -> Vec<u8> {
     let more: Vec<web.Head.Tag> = [web.Head.Tag.script(web.runtime.boot_url("/assets", !dev), true)]
     if dev { more.push(web.Head.Tag.script("/__bw_dev/blood-dev.js", true)) }
-    if start.project.clips { more.push(web.Head.Tag.script("/assets/video.js", true)) }
-    let title = "${start.project.name} - Zaplabel"
+    if start.project.clips || own { more.push(web.Head.Tag.script("/assets/video.js", true)) }
+    if own { more.push(web.Head.Tag.script("/assets/files.js", true)) }
+    let title = if own { "Zaplabel - label your data by keyboard" } else { "${start.project.name} - Zaplabel" }
+    let styles: Vec<str> = ["/assets/app.css"]
+    if own { styles.push("/assets/start.css") }
     let head = web.Head {
         title: title,
         color_scheme: "light dark",
-        styles: ["/assets/app.css"],
+        styles: move styles,
         preload: "/assets/app.wasm",
         preload_fonts: ["/assets/${FONTS[i]}" for i in 0..5u64],
         more: move more,
     }
-    let props = zap.ui.Props { start: std.json.encode(start), dev, demo: demo.clone() }
+    let props = zap.ui.Props { start: std.json.encode(start), dev, demo: demo.clone(), own }
     web.page_bytes(head) { v => v.mount(zap.ui.app().with(props.clone()), src: "/assets/app.wasm") }
 }
 
 priv fn page(req: http.Request) -> http.Response needs { AppConfig, Labels } {
-    let html = document(Labels.start(), AppConfig.dev(), "")
+    let html = document(Labels.start(), AppConfig.dev())
     web.http.html_bytes_response(200u16, move html, .Island, web.http.accepts_gzip(req)).with_header("Content-Security-Policy", CSP)
 }
 

@@ -1,0 +1,76 @@
+/// Reads WAV files: where the sound is, and how loud. Pure, because the website does it in the browser.
+namespace zap.core
+
+@derive(Copy, Eq, Show)
+pub struct Wav { pub data: u64, pub end: u64, pub rate: u64, pub frame: u64, pub bits: u64, pub float: bool }
+
+/// Finds the sound in a WAV file of `size` bytes that starts with `b`. None if it is something else, or a
+/// kind of WAV we cannot read.
+pub fn wav_of(b: [u8], size: u64) -> Option<Wav> {
+    if b.len() < 44u64 { return .None }
+    if b[0u64..4u64] != std.bytes.of_str("RIFF") || b[8u64..12u64] != std.bytes.of_str("WAVE") { return .None }
+    let wav = Wav { data: 0u64, end: 0u64, rate: 0u64, frame: 0u64, bits: 0u64, float: false }
+    let at: u64 = 12u64
+    while at + 8u64 <= b.len() {
+        let len = le(b, at + 4u64, 4u64)
+        let body = at + 8u64
+        if b[at..at + 4u64] == std.bytes.of_str("fmt ") && len >= 16u64 && body + len <= b.len() && len < 256u64 {
+            let f = b[body..body + len]
+            // The newer header has the kind of numbers further on.
+            let kind = if le(f, 0u64, 2u64) == 0xFFFEu64 && len >= 26u64 { le(f, 24u64, 2u64) } else { le(f, 0u64, 2u64) }
+            let channels = le(f, 2u64, 2u64)
+            wav.rate = le(f, 4u64, 4u64)
+            wav.frame = le(f, 12u64, 2u64)
+            wav.bits = le(f, 14u64, 2u64)
+            wav.float = kind == 3u64
+            let known = kind == 1u64 && (wav.bits == 8u64 || wav.bits == 16u64 || wav.bits == 24u64 || wav.bits == 32u64) || kind == 3u64 && wav.bits == 32u64
+            if !known || channels == 0u64 || wav.rate == 0u64 || wav.frame != channels * wav.bits / 8u64 { return .None }
+        } else if b[at..at + 4u64] == std.bytes.of_str("data") {
+            if wav.rate == 0u64 { return .None }
+            wav.data = body
+            // A recorder that was cut off leaves the length wrong.
+            wav.end = std.num.min(body + len, size)
+            return .Some(wav)
+        }
+        at = body + len + len % 2u64
+    }
+    .None
+}
+
+/// The loudest sample in `b`, from 0 to 1.
+pub fn loudest(b: [u8], wav: Wav) -> f64 {
+    let n = wav.bits / 8u64
+    let top: f64 = 0.0
+    let i: u64 = 0u64
+    while i + n <= b.len() {
+        let raw = le(b, i, n)
+        let v: f64 = if wav.float {
+            let power = (raw >> 23u32) & 255u64
+            // 2 to the power of (power - 127), and nothing for the tiniest numbers.
+            if power < 100u64 { 0.0 } else if power >= 127u64 { 1.0 } else { (1.0 + (raw & 8_388_607u64).to_f64() / 8_388_608.0) / (1u64 << (127u64 - power).to_u32()).to_f64() }
+        } else {
+            let half = 1u64 << (wav.bits - 1u64).to_u32()
+            // Only 8-bit samples are stored without a sign.
+            let far = if n == 1u64 { if raw >= half { raw - half } else { half - raw } } else if raw >= half { half * 2u64 - raw } else { raw }
+            far.to_f64() / half.to_f64()
+        }
+        top = std.num.max(top, v)
+        i += n
+    }
+    std.num.min(top, 1.0)
+}
+
+/// Bars for a whole WAV file, `FINE` per second. Empty if it cannot be read.
+pub fn fine_bars(b: [u8]) -> Vec<u64> {
+    let .Some(wav) = wav_of(b, b.len()) else { return [] }
+    let frames = (wav.end - wav.data) / wav.frame
+    let step = wav.rate.to_f64() / FINE
+    let out: Vec<u64> = []
+    let i: u64 = 0u64
+    while (step * i.to_f64()).to_u64() < frames {
+        let (from, to) = ((step * i.to_f64()).to_u64(), std.num.min((step * (i + 1u64).to_f64()).to_u64() + 1u64, frames))
+        out.push(std.f64.round(loudest(b[wav.data + from * wav.frame..wav.data + to * wav.frame], wav) * 1000.0).to_u64())
+        i += 1u64
+    }
+    out
+}

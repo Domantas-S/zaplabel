@@ -1,0 +1,234 @@
+/// The website's first page: the visitor's own files, which stay in the browser.
+namespace zap.e2e
+
+priv fn text_file(path: str, text: str) needs { std.sys.Fs } fails { Failed } {
+    std.sys.Fs.write(path, std.bytes.of_str(text)) catch { _ => fail Failed { what: "could not write ${path}" } }
+}
+
+/// Opens the page again, as on the next day. "All saved" only changes after 300 ms, so this waits longer.
+priv fn come_back(mut t: Tab, s: Server)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    std.time.sleep(std.time.millis(500))
+    t.go("http://127.0.0.1:${s.port}/")?
+    t.wait("Welcome back")?
+}
+
+/// Deletes the project from the first page.
+priv fn start_over(mut t: Tab, s: Server)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    come_back(mut t, s)?
+    t.key("Backspace")?
+    t.wait("This cannot be undone")?
+    t.key("y")?
+    t.wait("Drop your files here")?
+    t.wait_gone("disabled")?
+}
+
+/// Types the labels and begins.
+priv fn begin(mut t: Tab, labels: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    std.time.sleep(std.time.millis(100))
+    t.type_text(labels)?
+    t.ctrl("Enter")?
+    t.wait("All saved")?
+}
+
+/// Chooses the second task, and goes back to the field for the labels.
+priv fn second_task(mut t: Tab)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Failed }
+{
+    let at = t.place(".task + .task")?
+    t.click((at[0] + at[2] / 2.0).to_u64(), (at[1] + at[3] / 2.0).to_u64())?
+    t.focus("#labels")?
+}
+
+fn test_own(mut t: Tab, s: Server, profile: str, shots: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, http.HostLookup, tls.Tls } fails { Failed }
+{
+    t.wait("Drop your files here")?
+    t.wait("Try a demo")?
+    t.wait_gone("disabled")?
+    t.shot("${shots}/own.png")?
+    t.shot("${shots}/own-dark.png", "dark")?
+    t.key("e")?
+    t.wait("Try Zaplabel with an example")?
+    t.go("http://127.0.0.1:${s.port}/")?
+    t.wait("Drop your files here")?
+    t.wait_gone("disabled")?
+
+    // A broken file says what is wrong, and the next try works.
+    let bad = "${s.data}/bad.jsonl"
+    text_file(bad, "nope\n")?
+    t.pick("#pick", [bad.clone()])?
+    t.wait("is not a JSON object")?
+    let csv = "${s.data}/replies.csv"
+    text_file(csv, "Nr;Customer;Message\n1;Ann;Where is my parcel?\n2;Bo;The lamp is broken again\n3;Cy;Thanks, all is well\n4;Di;\"Two things; both urgent\"\n")?
+    t.pick("#pick", [csv.clone()])?
+    t.wait("What do you want to label?")?
+    t.wait("4 texts")?
+    t.wait("Where is my parcel?")?
+    // The field for the labels has the focus already.
+    t.ctrl("Enter")?
+    t.wait("Type at least one label")?
+    t.shot("${shots}/own-ask.png")?
+    t.shot("${shots}/own-ask-dark.png", "dark")?
+    begin(mut t, "Question\nComplaint, Thanks")?
+    t.wait("1 / 4")?
+    t.key("1")?
+    t.key("Enter")?
+    t.wait("2 / 4")?
+    t.wait("All saved")?
+    t.shot("${shots}/own-label.png")?
+
+    come_back(mut t, s)?
+    t.wait("1 of 4 items finished")?
+    t.shot("${shots}/own-back.png")?
+    t.key("Enter")?
+    t.wait("2 / 4")?
+
+    // Two tabs at once. Both keep what they write, and the newer label of the same item counts.
+    let other = Tab.open("${profile}/DevToolsActivePort")?
+    defer Tab.drop(move other)
+    come_back(mut other, s)?
+    other.key("Enter")?
+    other.wait("2 / 4")?
+    other.key("2")?
+    other.key("Enter")?
+    other.wait("3 / 4")?
+    other.key("3")?
+    other.key("Enter")?
+    other.wait("4 / 4")?
+    other.wait("All saved")?
+    t.key("3")?
+    t.key("Enter")?
+    t.wait("3 / 4")?
+    t.wait("All saved")?
+    come_back(mut t, s)?
+    t.wait("3 of 4 items finished")?
+    t.key("Enter")?
+    t.wait("4 / 4")?
+
+    t.key("?")?
+    t.wait("Download your labels")?
+    t.shot("${shots}/own-keys.png")?
+    t.key("Escape")?
+    t.downloads_to(s.data)?
+    t.key("d")?
+    t.wait("1 not finished, so left out")?
+    t.shot("${shots}/own-download.png")?
+    t.key("1")?
+    t.wait("Downloaded replies-labels.csv")?
+    let got = wait_file("${s.data}/replies-labels.csv")?
+    expect(got.contains("Where is my parcel?") && got.contains("Question") && !got.contains("both urgent"), "the CSV file is wrong: ${got}")?
+    expect(!got.contains("Complaint"), "the older label of item 2 won: ${got}")?
+    t.key("1")?
+    t.key("Enter")?
+    t.wait("All 4 items are done")?
+    t.wait("Your labels are in this browser only")?
+    t.shot("${shots}/own-end.png")?
+    t.key("d")?
+    t.key("2")?
+    let lines = wait_file("${s.data}/replies-labels.jsonl")?
+    expect(lines.lines().len() == 4u64, "the JSONL file is wrong: ${lines}")?
+
+    t.key("e")?
+    t.wait("4 of 4 items finished")?
+    t.key("Backspace")?
+    t.wait("This cannot be undone")?
+    t.shot("${shots}/own-delete.png")?
+    t.key("Escape")?
+    t.wait_gone("This cannot be undone")?
+    start_over(mut t, s)?
+
+    // A dataset made for the program, with its settings.
+    t.pick("#pick", ["${s.data}/../../../../site/suggestions/zaplabel.json", "${s.data}/../../../../site/suggestions/items.jsonl", "${s.data}/../../../../site/suggestions/suggestions.jsonl"])?
+    t.wait("8 texts")?
+    t.ctrl("Enter")?
+    t.wait("Suggested by topic-model-2")?
+    t.key("Enter")?
+    t.wait("2 / 8")?
+}
+
+fn test_own_media(mut t: Tab, s: Server, shots: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, tls.Tls } fails { Failed }
+{
+    t.wait("Drop your files here")?
+    t.wait_gone("disabled")?
+    t.pick("#pick", ["${s.data}/street/1-tram-kassel.jpg", "${s.data}/street/3-cyclists.jpg"])?
+    t.wait("2 pictures")?
+    second_task(mut t)?
+    t.wait("For example: Car")?
+    begin(mut t, "Tram, Bicycle")?
+    t.wait_gone("Loading the picture")?
+    t.key("n")?
+    t.key("1")?
+    t.wait("1 on this item")?
+    t.key("Enter")?
+    t.wait("2 / 2")?
+    t.wait_gone("Loading the picture")?
+    t.wait("All saved")?
+    t.shot("${shots}/own-picture.png")?
+    // The picture comes from the browser's copy now.
+    come_back(mut t, s)?
+    t.key("Enter")?
+    t.wait("2 / 2")?
+    t.wait_gone("Loading the picture")?
+    t.key("n")?
+    t.key("2")?
+    t.wait("1 on this item")?
+    t.key("Enter")?
+    t.wait("All 2 items are done")?
+    t.downloads_to(s.data)?
+    t.key("d")?
+    t.key("3")?
+    t.wait("Downloaded My pictures-labels.json")?
+    let coco = wait_json("${s.data}/My pictures-labels.json")?
+    expect(coco.contains("3-cyclists.jpg") && coco.contains("\"bbox\""), "the COCO file is wrong: ${coco}")?
+    start_over(mut t, s)?
+
+    t.pick("#pick", ["${s.data}/recording/1-apollo-13.wav"])?
+    t.wait("1 sound")?
+    second_task(mut t)?
+    t.wait("For example: Speaker A")?
+    begin(mut t, "Houston, Crew")?
+    t.wait("0:00.00 / 0:16.5")?
+    t.wait("viewBox=\"0 0 480 120\"")?
+    t.key("2")?
+    t.key("ArrowRight")?
+    t.key("ArrowRight")?
+    t.key("2")?
+    t.wait("1 on this item")?
+    t.wait("All saved")?
+    t.shot("${shots}/own-sound.png")?
+    come_back(mut t, s)?
+    t.key("Enter")?
+    t.wait("1 on this item")?
+    t.wait("viewBox=\"0 0 480 120\"")?
+    start_over(mut t, s)?
+
+    t.pick("#pick", ["${s.data}/film/motorway.mp4"])?
+    t.wait("1 video")?
+    second_task(mut t)?
+    t.wait("For example: Speaker A")?
+    begin(mut t, "Bus")?
+    t.wait("/ 0:24.0")?
+    t.key("ArrowUp")?
+    t.wait("0:10.00 / 0:24.0")?
+    t.key(" ")?
+    t.wait_gone("0:10.00 / 0:24.0")?
+    t.key(" ")?
+    t.shot("${shots}/own-film.png")?
+}
+
+/// Like `wait_file`, for JSON, which need not end with a new line.
+priv fn wait_json(path: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { Failed } {
+    for _i in 0..300u64 {
+        let text = std.sys.Fs.read_text(path) ?? ""
+        if text.trim().ends_with("}") { return text }
+        std.time.sleep(std.time.millis(50))
+    }
+    fail Failed { what: "${path} did not appear" }
+}

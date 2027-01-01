@@ -4,7 +4,7 @@ namespace zap.e2e
 
 @derive(cli.Command)
 pub struct Args {
-    @cli.Command(long: "test", help: "text, pictures, photos, offline, closed, keys, missing, spans, boxes, clips, whole, suggest, suggest-boxes or demo")
+    @cli.Command(long: "test", help: "text, pictures, photos, offline, closed, keys, missing, spans, boxes, clips, whole, suggest, suggest-boxes, own, own-media or site")
     pub which: str
     @cli.Command(long: "chrome", help: "Path to Chromium")
     pub chrome: str
@@ -645,7 +645,7 @@ priv fn run_test(args: Args)
     std.sys.Fs.make_dir_all(work) catch { _ => fail Failed { what: "could not make ${work}" } }
     let from = match args.which {
         "suggest" => "fixtures/suggestions",
-        "demo" => "target/demo",
+        "site" | "own" | "own-media" => "target/site",
         "pictures" | "missing" | "boxes" | "suggest-boxes" => "target/pictures",
         "photos" => "target/photos",
         "spans" => "fixtures/interviews",
@@ -654,7 +654,7 @@ priv fn run_test(args: Args)
         _ => "fixtures/messages",
     }
     let data = "${work}/data"
-    let app = if args.app.is_empty() { "${args.root}/target/${if args.which == "demo" { "zaplabel-demo" } else { "zaplabel" }}" } else { args.app.clone() }
+    let app = if args.app.is_empty() { "${args.root}/target/${if from == "target/site" { "zaplabel-site" } else { "zaplabel" }}" } else { args.app.clone() }
     copy_dataset("${args.root}/${from}", data)?
     if args.which == "boxes" {
         let config = "{\"name\":\"coloured-boxes\",\"task\":\"boxes\",\"labels\":[{\"name\":\"Red\"},{\"name\":\"Blue\"},{\"name\":\"Yellow\"},{\"name\":\"Green\"}]}"
@@ -692,7 +692,9 @@ priv fn run_test(args: Args)
         "clips" => try test_clips(mut t, s, args.shots),
         "suggest" => try test_suggest(mut t, mut s, app, args.shots),
         "suggest-boxes" => try test_suggest_boxes(mut t, s, app, args.shots),
-        "demo" => try test_demo(mut t, s, args.shots),
+        "site" => try test_site(mut t, s, args.shots),
+        "own" => try test_own(mut t, s, profile, args.shots),
+        "own-media" => try test_own_media(mut t, s, args.shots),
         "whole" => try test_whole(mut t, s, args.shots),
         _ => .Err(Failed { what: "there is no such test" }),
     }
